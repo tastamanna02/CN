@@ -273,11 +273,14 @@ class ChatHub:
     def _build_chat_for_recipient(
         self, target: Connection, msg_type: str, text: str, **fields: Any
     ) -> bytes:
-        """Build a chat/pm frame encrypted with target's AES-GCM key if enabled."""
+        """Build a chat/pm frame with CRC32 checksum and AES-GCM encryption if enabled."""
+        crc = protocol.compute_crc32(text)
         if target.encryption_enabled and target.aes_key is not None:
             enc = crypto.encrypt_aes_gcm(target.aes_key, text)
-            return protocol.build(msg_type, enc=True, nonce=enc["nonce"], ct=enc["ct"], **fields)
-        return protocol.build(msg_type, enc=False, text=text, **fields)
+            return protocol.build(
+                msg_type, enc=True, nonce=enc["nonce"], ct=enc["ct"], crc=crc, **fields
+            )
+        return protocol.build(msg_type, enc=False, text=text, crc=crc, **fields)
 
     def broadcast_chat(self, room: str, text: str, **fields: Any) -> None:
         """Broadcast a chat message to room, encrypting per-client when AES key is active."""
@@ -461,6 +464,12 @@ class ChatHub:
             else:
                 text = str(msg.get("text", "")).strip()
             if not text:
+                return
+            if "crc" in msg and not protocol.verify_crc32(text, msg.get("crc")):
+                print(f"[CRC MISMATCH] Dropped message from {conn.nickname}")
+                netstats.record("error", f"CRC32 mismatch from {conn.nickname} — dropped")
+                err = "CRC32 checksum mismatch; message dropped."
+                conn.send(protocol.build("error", text=err, message=err))
                 return
             if text.startswith("/"):
                 self._handle_command(conn, text)

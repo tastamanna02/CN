@@ -187,11 +187,14 @@ def write(
                 aes_key = state.aes_key
                 enc_on = state.encryption_enabled
 
+            crc = protocol.compute_crc32(text)
             if enc_on and aes_key is not None:
                 enc = crypto.encrypt_aes_gcm(aes_key, text)
-                client.sendall(protocol.build("chat", enc=True, nonce=enc["nonce"], ct=enc["ct"]))
+                client.sendall(
+                    protocol.build("chat", enc=True, nonce=enc["nonce"], ct=enc["ct"], crc=crc)
+                )
             else:
-                client.sendall(protocol.build("chat", text=text))
+                client.sendall(protocol.build("chat", text=text, crc=crc))
         except (EOFError, KeyboardInterrupt):
             _stop_client(client, stop_event, ready_event)
             break

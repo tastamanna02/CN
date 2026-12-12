@@ -1,11 +1,25 @@
 """Newline-delimited JSON protocol and TCP stream framing."""
 
 import json
+import zlib
 from typing import Any
 
 
 class ProtocolError(Exception):
     """Raised when a received line is not valid NetChat JSON protocol."""
+
+
+def compute_crc32(text: str) -> int:
+    """Return unsigned 32-bit CRC32 checksum of UTF-8 text."""
+    return zlib.crc32(text.encode("utf-8")) & 0xFFFFFFFF
+
+
+def verify_crc32(text: str, expected_crc: Any) -> bool:
+    """Verify that text matches expected_crc (unsigned 32-bit integer)."""
+    try:
+        return compute_crc32(text) == (int(expected_crc) & 0xFFFFFFFF)
+    except (TypeError, ValueError):
+        return False
 
 
 def build(msg_type: str, **fields: Any) -> bytes:
