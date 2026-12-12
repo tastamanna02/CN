@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from app import config, crypto, db, netstats, protocol
 from app.filetransfer import file_manager
+from app.ratelimit import check_message_length, rate_limiter
 
 
 @dataclass
@@ -74,6 +75,7 @@ class ChatHub:
 
     def remove(self, conn_id: str) -> Connection | None:
         """Remove and return a connection by ID, or None if not present."""
+        rate_limiter.remove(conn_id)
         with self._lock:
             return self.connections.pop(conn_id, None)
 
@@ -424,6 +426,11 @@ class ChatHub:
         """Handle a parsed protocol message from either a TCP or WebSocket client."""
         msg_type = msg["type"]
 
+        if not rate_limiter.allow(conn.conn_id, is_admin=conn.is_admin, msg_type=msg_type):
+            err = f"Rate limit exceeded ({config.RATE_LIMIT_PER_SEC} msg/sec). Message dropped."
+            conn.send(protocol.build("error", text=err, message=err))
+            return
+
         if msg_type == "key":
             enc_key = str(msg.get("enc_key", "")).strip()
             if not enc_key:
@@ -465,6 +472,10 @@ class ChatHub:
             else:
                 text = str(msg.get("text", "")).strip()
             if not text:
+                return
+            if not conn.is_admin and not check_message_length(text):
+                err = f"Message exceeds MAX_MESSAGE_LEN ({config.MAX_MESSAGE_LEN} chars)."
+                conn.send(protocol.build("error", text=err, message=err))
                 return
             if "crc" in msg and not protocol.verify_crc32(text, msg.get("crc")):
                 print(f"[CRC MISMATCH] Dropped message from {conn.nickname}")
