@@ -31,6 +31,10 @@ def _format_message(msg: dict) -> str:
 
     if msg_type == "chat":
         return f"[{room}] {sender}: {text}"
+    if msg_type == "pm":
+        return f"[PM] {sender} -> {msg.get('to', '')}: {text}"
+    if msg_type == "announce":
+        return f"[ANNOUNCE] {sender}: {text}"
     if msg_type in ("join", "leave", "hello"):
         return f"* {text}"
     if msg_type == "error":
@@ -104,6 +108,8 @@ def receive(
                     _stop_client(client, stop_event, ready_event)
                     return
                 elif mtype == "hello":
+                    for h in msg.get("history", []):
+                        print(f"[history] {h.get('sender', '')}: {h.get('text', '')}")
                     print(_format_message(msg))
                     ready_event.set()
                 elif mtype == "users":

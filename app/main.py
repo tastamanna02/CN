@@ -118,6 +118,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 room=conn.room,
                 text="Connected to the server!",
                 users=hub.online_user_details(conn.room),
+                rooms=hub.room_counts(),
+                history=db.get_recent_messages(conn.room, 50),
             )
         )
         hub.broadcast(

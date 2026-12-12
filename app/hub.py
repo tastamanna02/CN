@@ -93,6 +93,20 @@ class ChatHub:
                 # Broken connections are cleaned up by their own handler thread.
                 pass
 
+    def broadcast_all(self, msg: bytes | dict[str, Any]) -> None:
+        """Send a framed message to every connected client across all rooms (one-to-many)."""
+        payload = self._encode(msg)
+        with self._lock:
+            targets = list(self.connections.values())
+
+        for conn in targets:
+            try:
+                conn.send(payload)
+                with self._lock:
+                    conn.bytes_out += len(payload)
+            except Exception:
+                pass
+
     def send_to(self, nickname: str, msg: bytes | dict[str, Any]) -> bool:
         """Send a framed message directly to one user by nickname."""
         payload = self._encode(msg)
@@ -141,11 +155,27 @@ class ChatHub:
             conn.room = new_room
             return old_room, new_room
 
+    def room_counts(self) -> list[dict[str, Any]]:
+        """Return a list of {room, count} for default and active rooms."""
+        counts: dict[str, int] = {"general": 0, "networking": 0, "lab": 0}
+        with self._lock:
+            for conn in self.connections.values():
+                counts[conn.room] = counts.get(conn.room, 0) + 1
+        return [
+            {"room": r, "count": counts[r]}
+            for r in sorted(counts.keys(), key=lambda name: (name != "general", name))
+        ]
+
     def broadcast_users(self, room: str) -> None:
-        """Broadcast the current online user list (with WS/TCP tags) to a room."""
+        """Broadcast the current online user list (with WS/TCP tags) and room counts."""
         self.broadcast(
             room,
-            protocol.build("users", room=room, users=self.online_user_details(room)),
+            protocol.build(
+                "users",
+                room=room,
+                users=self.online_user_details(room),
+                rooms=self.room_counts(),
+            ),
         )
 
     def kick_user(
@@ -187,18 +217,116 @@ class ChatHub:
         self.broadcast_users(target.room)
         return True
 
+    def switch_room(self, conn: Connection, new_room: str) -> None:
+        """Move a client to new_room, send room history, and update both rooms."""
+        target_room = new_room.strip() or "general"
+        if target_room == conn.room:
+            return
+        moved = self.move_room(conn.conn_id, target_room)
+        if moved is None:
+            return
+        old_room, _ = moved
+        self.broadcast(
+            old_room,
+            protocol.build(
+                "leave",
+                sender=conn.nickname,
+                kind=conn.kind,
+                room=old_room,
+                text=f"{conn.nickname} left #{old_room}",
+            ),
+        )
+        self.broadcast_users(old_room)
+        conn.send(
+            protocol.build(
+                "hello",
+                sender="server",
+                room=target_room,
+                text=f"Joined #{target_room}",
+                users=self.online_user_details(target_room),
+                rooms=self.room_counts(),
+                history=db.get_recent_messages(target_room, 50),
+            )
+        )
+        self.broadcast(
+            target_room,
+            protocol.build(
+                "join",
+                sender=conn.nickname,
+                kind=conn.kind,
+                room=target_room,
+                text=f"{conn.nickname} joined #{target_room}",
+            ),
+        )
+        self.broadcast_users(target_room)
+
+    def send_private_message(self, conn: Connection, recipient: str, text: str) -> None:
+        """Deliver a one-to-one private message ({type:'pm'}) to target and sender."""
+        target_name = recipient.strip()
+        if not target_name or not text.strip():
+            err = "Usage: /msg <nickname> <text>"
+            conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        pm_payload = protocol.build(
+            "pm",
+            sender=conn.nickname,
+            kind=conn.kind,
+            to=target_name,
+            text=text,
+            ts=time.time(),
+        )
+        if self.send_to(target_name, pm_payload):
+            if target_name.lower() != conn.nickname.lower():
+                conn.send(pm_payload)
+        else:
+            err = f"User '{target_name}' is not online."
+            conn.send(protocol.build("error", text=err, message=err))
+
     def _handle_command(self, conn: Connection, raw_cmd: str) -> None:
         """Parse and execute slash commands strictly on the server."""
+        parts = raw_cmd.strip().split(maxsplit=1)
+        cmd = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        # Non-admin commands available to all users:
+        if cmd == "/join":
+            if not arg:
+                err = "Usage: /join <room>"
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+            self.switch_room(conn, arg)
+            return
+
+        if cmd == "/msg":
+            msg_parts = arg.split(maxsplit=1)
+            if len(msg_parts) < 2:
+                err = "Usage: /msg <nickname> <text>"
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+            self.send_private_message(conn, msg_parts[0], msg_parts[1])
+            return
+
+        # Admin-only commands:
         if not conn.is_admin:
             err = "Commands can only be executed by admin"
             conn.send(protocol.build("error", text=err, message=err))
             return
 
-        parts = raw_cmd.strip().split(maxsplit=1)
-        cmd = parts[0].lower()
-        arg = parts[1].strip() if len(parts) > 1 else ""
-
-        if cmd == "/kick":
+        if cmd == "/announce":
+            if not arg:
+                err = "Usage: /announce <text>"
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+            self.broadcast_all(
+                protocol.build(
+                    "announce",
+                    sender=conn.nickname,
+                    text=arg,
+                    ts=time.time(),
+                )
+            )
+        elif cmd == "/kick":
             if not arg:
                 conn.send(protocol.build("error", text="Usage: /kick <nickname>", message="Usage: /kick <nickname>"))
                 return
@@ -247,23 +375,10 @@ class ChatHub:
                 return
             target_user = msg.get("to")
             if isinstance(target_user, str) and target_user.strip():
-                recipient = target_user.strip()
-                dm_payload = protocol.build(
-                    "chat",
-                    sender=conn.nickname,
-                    kind=conn.kind,
-                    to=recipient,
-                    room=conn.room,
-                    text=text,
-                )
-                if self.send_to(recipient, dm_payload):
-                    if recipient.lower() != conn.nickname.lower():
-                        conn.send(dm_payload)
-                else:
-                    conn.send(
-                        protocol.build("error", message=f"User '{recipient}' is not online.")
-                    )
+                self.send_private_message(conn, target_user.strip(), text)
             else:
+                ts = time.time()
+                db.save_message(conn.room, conn.nickname, text, ts)
                 self.broadcast(
                     conn.room,
                     protocol.build(
@@ -272,8 +387,13 @@ class ChatHub:
                         kind=conn.kind,
                         room=conn.room,
                         text=text,
+                        ts=ts,
                     ),
                 )
+        elif msg_type == "pm":
+            target_user = str(msg.get("to", "")).strip()
+            text = str(msg.get("text", "")).strip()
+            self.send_private_message(conn, target_user, text)
         elif msg_type == "cmd":
             cmd_name = str(msg.get("cmd", "")).strip()
             target = str(msg.get("target", "")).strip()
@@ -281,43 +401,7 @@ class ChatHub:
             self._handle_command(conn, raw)
         elif msg_type == "join":
             new_room = str(msg.get("room", "")).strip() or "general"
-            if new_room == conn.room:
-                return
-            moved = self.move_room(conn.conn_id, new_room)
-            if moved is None:
-                return
-            old_room, _ = moved
-            self.broadcast(
-                old_room,
-                protocol.build(
-                    "leave",
-                    sender=conn.nickname,
-                    kind=conn.kind,
-                    room=old_room,
-                    text=f"{conn.nickname} left #{old_room}",
-                ),
-            )
-            self.broadcast_users(old_room)
-            conn.send(
-                protocol.build(
-                    "hello",
-                    sender="server",
-                    room=new_room,
-                    text=f"Joined #{new_room}",
-                    users=self.online_user_details(new_room),
-                )
-            )
-            self.broadcast(
-                new_room,
-                protocol.build(
-                    "join",
-                    sender=conn.nickname,
-                    kind=conn.kind,
-                    room=new_room,
-                    text=f"{conn.nickname} joined #{new_room}",
-                ),
-            )
-            self.broadcast_users(new_room)
+            self.switch_room(conn, new_room)
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
         else:

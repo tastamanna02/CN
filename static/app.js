@@ -31,7 +31,7 @@
   let myNick = "";
   let currentRoom = "general";
   let activeDmUser = null;
-  const knownRooms = new Set(DEFAULT_ROOMS);
+  const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
   const dmPeers = new Set();
 
   function buildWsUrl() {
@@ -49,9 +49,9 @@
     joinError.hidden = true;
   }
 
-  function formatTime() {
-    const now = new Date();
-    return now.toTimeString().slice(0, 8);
+  function formatTime(tsSeconds) {
+    const d = tsSeconds ? new Date(tsSeconds * 1000) : new Date();
+    return d.toTimeString().slice(0, 8);
   }
 
   function appendSystemMessage(text, isError = false) {
@@ -62,17 +62,37 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function appendChatMessage({ sender, kind, text, to }) {
+  function appendChatMessage({ sender, kind, text, to, isPm = false, isAnnounce = false, ts = null }) {
     const row = document.createElement("div");
-    row.className = "msg-row";
+    if (isAnnounce) {
+      row.className = "msg-row announce";
+    } else if (isPm) {
+      row.className = "msg-row pm";
+    } else {
+      row.className = "msg-row";
+    }
 
     const meta = document.createElement("div");
     meta.className = "msg-meta";
 
     const senderEl = document.createElement("span");
     senderEl.className = "msg-sender";
-    senderEl.textContent = to ? `${sender} -> ${to} (DM)` : sender;
+    senderEl.textContent = to ? `${sender} -> ${to}` : sender;
     meta.appendChild(senderEl);
+
+    if (isPm) {
+      const lockTag = document.createElement("span");
+      lockTag.className = "tag tag-lock";
+      lockTag.textContent = "\uD83D\uDD12 PM";
+      meta.appendChild(lockTag);
+    }
+
+    if (isAnnounce) {
+      const annTag = document.createElement("span");
+      annTag.className = "tag tag-announce";
+      annTag.textContent = "ANNOUNCE";
+      meta.appendChild(annTag);
+    }
 
     if (kind === "WS" || kind === "TCP") {
       const tag = document.createElement("span");
@@ -83,7 +103,7 @@
 
     const timeEl = document.createElement("span");
     timeEl.className = "msg-time";
-    timeEl.textContent = formatTime();
+    timeEl.textContent = formatTime(ts);
     meta.appendChild(timeEl);
 
     const body = document.createElement("div");
@@ -96,13 +116,33 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  function updateRoomCounts(rooms) {
+    if (!Array.isArray(rooms)) return;
+    roomCounts.clear();
+    for (const item of rooms) {
+      roomCounts.set(item.room, item.count);
+    }
+    if (!roomCounts.has(currentRoom)) {
+      roomCounts.set(currentRoom, 1);
+    }
+  }
+
   function renderRooms() {
     roomsList.textContent = "";
-    for (const room of knownRooms) {
+    for (const [room, count] of roomCounts.entries()) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = room === currentRoom && !activeDmUser ? "nav-item active" : "nav-item";
-      btn.textContent = `#${room}`;
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = `#${room}`;
+      btn.appendChild(nameSpan);
+
+      const countSpan = document.createElement("span");
+      countSpan.className = "count-pill";
+      countSpan.textContent = String(count);
+      btn.appendChild(countSpan);
+
       btn.addEventListener("click", () => {
         activeDmUser = null;
         updateHeader();
@@ -244,22 +284,41 @@
         exitToJoinScreen(msg.text || "You were kicked by an admin.");
       } else if (msg.type === "hello") {
         currentRoom = msg.room || room;
-        knownRooms.add(currentRoom);
+        updateRoomCounts(msg.rooms);
         if (!joined) {
           joined = true;
           enterChatScreen();
         } else {
+          messagesEl.textContent = "";
           updateHeader();
           renderRooms();
           renderDms();
+        }
+        if (Array.isArray(msg.history)) {
+          for (const h of msg.history) {
+            appendChatMessage({
+              sender: h.sender || "unknown",
+              kind: "",
+              text: h.text || "",
+              ts: h.ts || null,
+            });
+          }
         }
         appendSystemMessage(`* ${msg.text}`);
         if (Array.isArray(msg.users)) {
           renderUsers(msg.users);
         }
       } else if (msg.type === "chat") {
-        if (msg.to && msg.sender !== myNick) {
-          dmPeers.add(msg.sender);
+        appendChatMessage({
+          sender: msg.sender || "unknown",
+          kind: msg.kind || "",
+          text: msg.text || "",
+          ts: msg.ts || null,
+        });
+      } else if (msg.type === "pm") {
+        const peer = msg.sender === myNick ? msg.to : msg.sender;
+        if (peer) {
+          dmPeers.add(peer);
           renderDms();
         }
         appendChatMessage({
@@ -267,10 +326,22 @@
           kind: msg.kind || "",
           text: msg.text || "",
           to: msg.to || null,
+          isPm: true,
+          ts: msg.ts || null,
+        });
+      } else if (msg.type === "announce") {
+        appendChatMessage({
+          sender: msg.sender || "admin",
+          kind: "",
+          text: msg.text || "",
+          isAnnounce: true,
+          ts: msg.ts || null,
         });
       } else if (msg.type === "join" || msg.type === "leave") {
         appendSystemMessage(`* ${msg.text}`);
       } else if (msg.type === "users" && Array.isArray(msg.users)) {
+        updateRoomCounts(msg.rooms);
+        renderRooms();
         renderUsers(msg.users);
       } else if (msg.type === "error") {
         const errText = msg.text || msg.message || "Unknown error";
@@ -300,7 +371,6 @@
     }
     myNick = nick;
     currentRoom = room;
-    knownRooms.add(room);
     connectWebSocket(nick, room);
   });
 
@@ -308,7 +378,6 @@
     e.preventDefault();
     const room = customRoomInput.value.trim();
     if (!room) return;
-    knownRooms.add(room);
     customRoomInput.value = "";
     activeDmUser = null;
     if (ws && ws.readyState === WebSocket.OPEN) {
