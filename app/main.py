@@ -7,13 +7,15 @@ import threading
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from app import config, crypto, db, netstats, protocol, tcp_server
+from app import auth, config, crypto, db, netstats, protocol, tcp_server
+from app.auth import SESSION_COOKIE_NAME, SESSION_TTL_SECONDS, AuthError
 from app.filetransfer import UPLOADS_DIR, sanitize_filename
-from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
+from app.config import HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
 from app.hub import hub
 from app.protocol import ProtocolError
 
@@ -220,6 +222,100 @@ async def admin_page() -> FileResponse:
     return FileResponse("static/admin.html")
 
 
+class RegisterBody(BaseModel):
+    username: str
+    password: str
+    display_name: str | None = None
+
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+
+
+def _set_session_cookie(request: Request, response: Response, token: str) -> None:
+    is_https = request.url.scheme == "https" or (
+        request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+
+
+@app.post("/api/register")
+async def api_register(body: RegisterBody, request: Request) -> JSONResponse:
+    """Create a new user account, issue a session cookie, and return user info."""
+    try:
+        user = auth.register_account(body.username, body.password, body.display_name)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    token = auth.issue_session(user["id"])
+    resp = JSONResponse(
+        {
+            "username": user["username"],
+            "display_name": user["display_name"],
+            "role": user["role"],
+        }
+    )
+    _set_session_cookie(request, resp, token)
+    return resp
+
+
+@app.post("/api/login")
+async def api_login(body: LoginBody, request: Request) -> JSONResponse:
+    """Authenticate an existing account, enforce rate limit and bans, and set cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    try:
+        user = auth.login_account(body.username, body.password, client_ip=client_ip)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    token = auth.issue_session(user["id"])
+    resp = JSONResponse(
+        {
+            "username": user["username"],
+            "display_name": user["display_name"],
+            "role": user["role"],
+        }
+    )
+    _set_session_cookie(request, resp, token)
+    return resp
+
+
+@app.post("/api/logout")
+async def api_logout(request: Request) -> JSONResponse:
+    """Delete the current session from SQLite and clear the session cookie."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        db.delete_session(auth.hash_token(token))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.get("/api/me")
+async def api_me(request: Request) -> dict:
+    """Return the currently authenticated user or 401."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = auth.get_user_from_token(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    if db.is_banned(user["username"]):
+        raise HTTPException(status_code=403, detail="This account is banned")
+    return {
+        "username": user["username"],
+        "display_name": user["display_name"],
+        "role": user["role"],
+    }
+
+
 @app.get("/api/status")
 async def api_status() -> dict:
     """Public status endpoint for the Join screen's live connection count."""
@@ -231,16 +327,12 @@ async def api_status() -> dict:
 
 
 @app.get("/api/stats")
-async def api_stats(
-    x_admin_password: str | None = Header(default=None),
-    authorization: str | None = Header(default=None),
-) -> dict:
+async def api_stats(request: Request) -> dict:
     """Admin-only REST endpoint returning hub connections, totals, and banned names."""
-    token = x_admin_password or ""
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    if not token or not hmac.compare_digest(token, ADMIN_PASSWORD):
-        raise HTTPException(status_code=401, detail="Unauthorized: admin password required")
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = auth.get_user_from_token(token)
+    if user is None or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required")
 
     snap = hub.stats_snapshot()
     snap["bans"] = db.list_bans()
@@ -262,10 +354,9 @@ async def websocket_admin(websocket: WebSocket) -> None:
     """Admin-only WebSocket streaming live hub metrics and handling kick/ban actions."""
     await websocket.accept()
     try:
-        raw_auth = await websocket.receive_text()
-        auth_msg = protocol.parse(raw_auth)
-        password = str(auth_msg.get("password", ""))
-        if auth_msg.get("type") != "auth" or not hmac.compare_digest(password, ADMIN_PASSWORD):
+        token = websocket.cookies.get(SESSION_COOKIE_NAME)
+        user = auth.get_user_from_token(token)
+        if user is None or user.get("role") != "admin":
             await websocket.send_text(json.dumps({"type": "refuse"}))
             await websocket.close(code=1008)
             return
