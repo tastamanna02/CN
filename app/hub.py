@@ -21,6 +21,7 @@ class Connection:
     kind: str  # "TCP" or "WS"
     send: Callable[[bytes], None]
     remote_addr: str
+    display_name: str = ""
     is_admin: bool = False
     close: Callable[[], None] = field(default=lambda: None)
     connected_at: float = field(default_factory=time.time)
@@ -58,6 +59,7 @@ class ChatHub:
         room: str = "general",
         is_admin: bool = False,
         close: Callable[[], None] | None = None,
+        display_name: str = "",
     ) -> Connection | None:
         """Register a new connection if nickname is not already taken.
 
@@ -75,6 +77,7 @@ class ChatHub:
                 kind=kind,
                 send=send,
                 remote_addr=remote_addr,
+                display_name=display_name or nickname,
                 is_admin=is_admin,
                 close=close or (lambda: None),
             )
@@ -162,6 +165,7 @@ class ChatHub:
             details = [
                 {
                     "nickname": c.nickname,
+                    "display_name": c.display_name or c.nickname,
                     "kind": c.kind,
                     "room": c.room,
                     "is_admin": c.is_admin,

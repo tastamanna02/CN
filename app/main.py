@@ -53,7 +53,7 @@ def _make_ws_sender(websocket: WebSocket, loop: asyncio.AbstractEventLoop):
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    """Handle a browser WebSocket client speaking the same JSON protocol as TCP."""
+    """Handle a browser WebSocket client authenticated via session cookie."""
     await websocket.accept()
     loop = asyncio.get_running_loop()
     client_host = websocket.client.host if websocket.client else "unknown"
@@ -62,59 +62,39 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     conn = None
     try:
-        raw_first = await websocket.receive_text()
-        first_msg = protocol.parse(raw_first)
-        if first_msg["type"] != "nick":
+        token = websocket.cookies.get(SESSION_COOKIE_NAME)
+        user = auth.get_user_from_token(token)
+        if user is None:
             await websocket.send_text(
-                protocol.build("error", message="First message must be {type:'nick', name}.").decode("utf-8").rstrip("\n")
+                protocol.build("error", text="Authentication required.", message="Authentication required.").decode("utf-8").rstrip("\n")
             )
             await websocket.close(code=1008)
             return
 
-        nickname = str(first_msg.get("name", "")).strip()
-        room = str(first_msg.get("room", "")).strip() or "general"
-        if not nickname:
-            await websocket.send_text(
-                protocol.build("error", message="Nickname cannot be empty.").decode("utf-8").rstrip("\n")
-            )
-            await websocket.close(code=1008)
-            return
+        nickname = user["username"]
+        display_name = user["display_name"]
+        is_admin = user["role"] == "admin"
 
         if db.is_banned(nickname):
             await websocket.send_text(
-                protocol.build("ban").decode("utf-8").rstrip("\n")
+                protocol.build("ban", text="This account is banned").decode("utf-8").rstrip("\n")
             )
             await websocket.close(code=1008)
             return
 
-        is_admin = False
-        if nickname.lower() == "admin":
-            await websocket.send_text(
-                protocol.build("pass").decode("utf-8").rstrip("\n")
-            )
-            raw_auth = await websocket.receive_text()
-            auth_msg = protocol.parse(raw_auth)
-            password = str(auth_msg.get("password", ""))
-            if auth_msg.get("type") != "auth" or not hmac.compare_digest(password, ADMIN_PASSWORD):
-                await websocket.send_text(
-                    protocol.build("refuse").decode("utf-8").rstrip("\n")
-                )
-                await websocket.close(code=1008)
-                return
-            is_admin = True
-
         conn = hub.add(
             nickname=nickname,
+            display_name=display_name,
             kind="WS",
             send=_make_ws_sender(websocket, loop),
             remote_addr=addr_str,
-            room=room,
+            room="general",
             is_admin=is_admin,
             close=lambda: asyncio.run_coroutine_threadsafe(websocket.close(code=1008), loop),
         )
         if conn is None:
             await websocket.send_text(
-                protocol.build("error", message=f"Nickname '{nickname}' is already in use.").decode("utf-8").rstrip("\n")
+                protocol.build("error", text="Already signed in elsewhere", message="Already signed in elsewhere").decode("utf-8").rstrip("\n")
             )
             await websocket.close(code=1008)
             return

@@ -1,11 +1,11 @@
 """Multi-threaded TCP server using newline-delimited JSON protocol and shared ChatHub."""
 
-import hmac
 import socket
 import threading
 
-from app import config, crypto, db, netstats, protocol
-from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT
+from app import auth, config, crypto, db, netstats, protocol
+from app.auth import AuthError
+from app.config import HOST, TCP_BACKLOG, TCP_PORT
 from app.hub import Connection, hub
 from app.protocol import LineReader, ProtocolError
 
@@ -98,42 +98,46 @@ def receive(server: socket.socket) -> None:
             print(f"[ACCEPT] Connected with {addr_str}")
             netstats.record("accept", f"from {addr_str}")
 
-            # Send JSON nick prompt: {"type":"nick"}
-            client.sendall(protocol.build("nick"))
+            # Send JSON auth prompt: {"type":"auth_required"}
+            client.sendall(protocol.build("auth_required"))
 
             reader = LineReader()
-            nickname = _read_handshake_nick(client, reader)
-            if not nickname:
-                client.sendall(protocol.build("error", message="Nickname cannot be empty."))
+            auth_msg = _read_next_message(client, reader)
+            if auth_msg is None:
                 client.close()
                 continue
 
-            # Check SQLite ban list before admitting client.
-            if db.is_banned(nickname):
-                client.sendall(protocol.build("ban"))
+            mtype = auth_msg.get("type")
+            try:
+                if mtype == "login":
+                    user = auth.login_account(
+                        str(auth_msg.get("username", "")),
+                        str(auth_msg.get("password", "")),
+                        client_ip=address[0],
+                    )
+                elif mtype == "register":
+                    user = auth.register_account(
+                        str(auth_msg.get("username", "")),
+                        str(auth_msg.get("password", "")),
+                        auth_msg.get("display_name"),
+                    )
+                else:
+                    raise AuthError("Expected 'login' or 'register' message.")
+            except AuthError as exc:
+                if "banned" in exc.message.lower():
+                    client.sendall(protocol.build("ban", text=exc.message))
+                else:
+                    client.sendall(protocol.build("error", text=exc.message, message=exc.message))
                 client.close()
-                print(f"[BAN] Rejected banned user '{nickname}' from {addr_str}")
                 continue
 
-            is_admin = False
-            if nickname.lower() == "admin":
-                client.sendall(protocol.build("pass"))
-                auth_msg = _read_next_message(client, reader)
-                if auth_msg is None or auth_msg.get("type") != "auth":
-                    client.sendall(protocol.build("refuse"))
-                    client.close()
-                    continue
-                password = str(auth_msg.get("password", ""))
-                if not hmac.compare_digest(password, ADMIN_PASSWORD):
-                    client.sendall(protocol.build("refuse"))
-                    client.close()
-                    print(f"[AUTH FAIL] Wrong admin password from {addr_str}")
-                    continue
-                is_admin = True
+            nickname = user["username"]
+            is_admin = user["role"] == "admin"
 
             sender = _make_tcp_sender(client)
             conn = hub.add(
                 nickname=nickname,
+                display_name=user["display_name"],
                 kind="TCP",
                 send=sender,
                 remote_addr=addr_str,
@@ -142,12 +146,11 @@ def receive(server: socket.socket) -> None:
                 close=lambda c=client: c.close(),
             )
             if conn is None:
-                # Duplicate nickname: reject with error and close.
                 client.sendall(
-                    protocol.build("error", message=f"Nickname '{nickname}' is already in use.")
+                    protocol.build("error", text="Already signed in elsewhere", message="Already signed in elsewhere")
                 )
                 client.close()
-                print(f"[REJECT] Duplicate nickname '{nickname}' from {addr_str}")
+                print(f"[REJECT] Already signed in elsewhere '{nickname}' from {addr_str}")
                 continue
 
             print(f"[NICK] {addr_str} -> {nickname} (room={conn.room})")

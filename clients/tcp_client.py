@@ -52,11 +52,11 @@ def _format_message(msg: dict) -> str:
     return f"[{msg_type}] {msg}"
 
 
-def _prompt_password() -> str:
-    """Prompt for admin password (hidden in TTY, plain stdin when piped)."""
+def _prompt_password(prompt: str = "Password: ") -> str:
+    """Prompt for password (hidden with getpass in TTY, plain stdin when piped)."""
     if sys.stdin.isatty():
-        return getpass.getpass("Admin password: ")
-    print("Admin password: ", end="", flush=True)
+        return getpass.getpass(prompt)
+    print(prompt, end="", flush=True)
     return input()
 
 
@@ -168,12 +168,12 @@ def _send_file_stop_and_wait(
 
 def receive(
     client: socket.socket,
-    nickname: str,
+    auth_payload: dict,
     stop_event: threading.Event,
     ready_event: threading.Event,
     state: ClientState,
 ) -> None:
-    """Receive loop: handle handshake/auth, key exchange, incoming chat, and refuse/ban/kicked."""
+    """Receive loop: handle auth_required, key exchange, incoming chat, and refuse/ban/kicked."""
     reader = LineReader()
     while not stop_event.is_set():
         try:
@@ -193,23 +193,27 @@ def receive(
                     continue
 
                 mtype = msg["type"]
-                if mtype == "nick":
-                    client.sendall(protocol.build("nick", name=nickname))
-                elif mtype == "pass":
-                    password = _prompt_password()
-                    client.sendall(protocol.build("auth", password=password))
+                if mtype == "auth_required":
+                    msg_type = auth_payload.get("type", "login")
+                    fields = {k: v for k, v in auth_payload.items() if k != "type"}
+                    client.sendall(protocol.build(msg_type, **fields))
                 elif mtype == "refuse":
-                    print("[REFUSED] Invalid admin password. Connection refused.")
+                    print("[REFUSED] Authentication refused.")
                     _stop_client(client, stop_event, ready_event)
                     return
                 elif mtype == "ban":
-                    print("[BANNED] You are banned from this server.")
+                    print(f"[BANNED] {msg.get('text', 'This account is banned')}")
                     _stop_client(client, stop_event, ready_event)
                     return
                 elif mtype == "kicked":
                     print(f"[KICKED] {msg.get('text', 'You were kicked by an admin')}")
                     _stop_client(client, stop_event, ready_event)
                     return
+                elif mtype == "error":
+                    print(_format_message(msg))
+                    if not ready_event.is_set():
+                        _stop_client(client, stop_event, ready_event)
+                        return
                 elif mtype == "hello":
                     pubkey = msg.get("pubkey")
                     enc_on = bool(msg.get("encryption", False))
@@ -302,7 +306,7 @@ def write(
 
 
 def main() -> None:
-    """Prompt for a nickname, connect to the TCP server, and start I/O threads."""
+    """Prompt for login or registration, connect to the TCP server, and start I/O threads."""
     import argparse
 
     parser = argparse.ArgumentParser(description="NetChat raw TCP terminal client")
@@ -310,9 +314,30 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=SERVER_PORT, help="TCP server port")
     args = parser.parse_args()
 
-    nickname = input("Choose your nickname: ").strip()
-    while not nickname:
-        nickname = input("Nickname cannot be empty. Choose your nickname: ").strip()
+    print("1) Log in  2) Create account")
+    choice = input("Choose (1 or 2): ").strip()
+    while choice not in ("1", "2"):
+        choice = input("Please enter 1 (Log in) or 2 (Create account): ").strip()
+
+    username = input("Username: ").strip()
+    display_name = ""
+    if choice == "2":
+        display_name = input("Display name (optional): ").strip()
+    password = _prompt_password("Password: ")
+
+    if choice == "2":
+        auth_payload = {
+            "type": "register",
+            "username": username,
+            "display_name": display_name or None,
+            "password": password,
+        }
+    else:
+        auth_payload = {
+            "type": "login",
+            "username": username,
+            "password": password,
+        }
 
     # socket: create an IPv4 TCP client socket and connect to the server.
     client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -324,7 +349,7 @@ def main() -> None:
 
     # threading: separate threads for non-blocking concurrent receive and send.
     receive_thread = threading.Thread(
-        target=receive, args=(client, nickname, stop_event, ready_event, state), daemon=True
+        target=receive, args=(client, auth_payload, stop_event, ready_event, state), daemon=True
     )
     receive_thread.start()
 
