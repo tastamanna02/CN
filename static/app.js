@@ -227,7 +227,7 @@
     const layers = [
       ["Application", info.enc ? "JSON + AES-256-GCM + CRC32" : "JSON + CRC32 (Plaintext)"],
       ["Transport", `${info.kind === "TCP" ? "Raw TCP" : "WebSocket/TCP"} (${info.kind === "TCP" ? "55555" : window.location.port || "8000"})`],
-      ["Network", `IPv4 (${window.location.hostname || "127.0.0.1"})`],
+      ["Network", `IPv4 (${window.location.hostname || window.location.host})`],
       ["Link", "Ethernet / Loopback (MTU 1500)"],
     ];
     for (const [name, val] of layers) {

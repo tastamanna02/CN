@@ -303,13 +303,20 @@ def write(
 
 def main() -> None:
     """Prompt for a nickname, connect to the TCP server, and start I/O threads."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="NetChat raw TCP terminal client")
+    parser.add_argument("--host", default=SERVER_HOST, help="TCP server host (e.g. ngrok host)")
+    parser.add_argument("--port", type=int, default=SERVER_PORT, help="TCP server port")
+    args = parser.parse_args()
+
     nickname = input("Choose your nickname: ").strip()
     while not nickname:
         nickname = input("Nickname cannot be empty. Choose your nickname: ").strip()
 
     # socket: create an IPv4 TCP client socket and connect to the server.
     client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    client.connect((SERVER_HOST, SERVER_PORT))
+    client.connect((args.host, args.port))
 
     stop_event = threading.Event()
     ready_event = threading.Event()

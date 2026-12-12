@@ -17,7 +17,10 @@ def _get_int(name: str, default: int) -> int:
 
 
 HOST: str = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
-WEB_PORT: int = _get_int("WEB_PORT", 8000)
+# Prefer platform-assigned PORT (Render/Railway) over WEB_PORT, defaulting to 8000.
+WEB_PORT: int = (
+    _get_int("PORT", 8000) if os.getenv("PORT", "").strip() else _get_int("WEB_PORT", 8000)
+)
 TCP_PORT: int = _get_int("TCP_PORT", 55555)
 TCP_BACKLOG: int = _get_int("TCP_BACKLOG", 5)
 

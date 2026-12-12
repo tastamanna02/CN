@@ -288,4 +288,5 @@ app.mount("/", StaticFiles(directory="static", html=True), name="static")
 
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host=HOST, port=WEB_PORT, reload=False)
+    # Enforce single worker (workers=1) because ChatHub state lives in process memory.
+    uvicorn.run("app.main:app", host=HOST, port=WEB_PORT, workers=1, reload=False)
