@@ -7,7 +7,7 @@ import threading
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -218,6 +218,23 @@ async def websocket_events(websocket: WebSocket) -> None:
 async def admin_page() -> FileResponse:
     """Serve the admin dashboard HTML page (data endpoints enforce admin auth)."""
     return FileResponse("static/admin.html")
+
+
+@app.get("/api/stats")
+async def api_stats(
+    x_admin_password: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> dict:
+    """Admin-only REST endpoint returning hub connections, totals, and banned names."""
+    token = x_admin_password or ""
+    if not token and authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token or not hmac.compare_digest(token, ADMIN_PASSWORD):
+        raise HTTPException(status_code=401, detail="Unauthorized: admin password required")
+
+    snap = hub.stats_snapshot()
+    snap["bans"] = db.list_bans()
+    return snap
 
 
 @app.get("/uploads/{filename}")
