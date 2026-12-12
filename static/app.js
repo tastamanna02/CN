@@ -30,7 +30,16 @@
   const composerForm = document.getElementById("composer-form");
   const msgInput = document.getElementById("msg-input");
 
+  const lifecycleEvents = document.getElementById("lifecycle-events");
+  const tileBacklog = document.getElementById("tile-backlog");
+  const tileEncoding = document.getElementById("tile-encoding");
+  const tileThreads = document.getElementById("tile-threads");
+  const tilePort = document.getElementById("tile-port");
+  const protoToggleBtn = document.getElementById("proto-toggle-btn");
+  const protoViewer = document.getElementById("proto-viewer");
+
   let ws = null;
+  let eventsWs = null;
   let myNick = "";
   let currentRoom = "general";
   let activeDmUser = null;
@@ -42,10 +51,113 @@
   const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
   const unreadCounts = new Map();
   const dmPeers = new Set();
+  const recentRawFrames = [];
 
   function buildWsUrl(path = "/ws") {
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${scheme}//${window.location.host}${path}`;
+  }
+
+  function recordRawFrame(dir, rawJson) {
+    recentRawFrames.push(`${dir} ${rawJson}`);
+    if (recentRawFrames.length > 50) recentRawFrames.shift();
+    if (!protoViewer.hidden) renderProtoViewer();
+  }
+
+  function renderProtoViewer() {
+    protoViewer.textContent = "";
+    if (recentRawFrames.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "proto-line";
+      empty.textContent = "No protocol frames captured yet.";
+      protoViewer.appendChild(empty);
+      return;
+    }
+    for (const line of recentRawFrames) {
+      const div = document.createElement("div");
+      div.className = "proto-line";
+      div.textContent = line;
+      protoViewer.appendChild(div);
+    }
+    protoViewer.scrollTop = protoViewer.scrollHeight;
+  }
+
+  function updateMetaTiles(meta) {
+    if (!meta) return;
+    tileBacklog.textContent = String(meta.backlog ?? "-");
+    tileEncoding.textContent = String(meta.encoding ?? "UTF-8");
+    tileThreads.textContent = String(meta.threads ?? "-");
+    tilePort.textContent = String(meta.port ?? "-");
+  }
+
+  function appendLifecycleEvent(ev) {
+    const hint = lifecycleEvents.querySelector(".empty-hint");
+    if (hint) hint.remove();
+
+    const row = document.createElement("div");
+    row.className = ev.step === "close" ? "ev-row ev-close" : "ev-row";
+
+    const head = document.createElement("div");
+    head.className = "ev-head";
+
+    const num = document.createElement("span");
+    num.className = "ev-num";
+    num.textContent = ev.num || "00";
+    head.appendChild(num);
+
+    const step = document.createElement("span");
+    step.className = "ev-step";
+    step.textContent = `${ev.step}()`;
+    head.appendChild(step);
+
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = formatTime(ev.ts);
+    head.appendChild(time);
+
+    const detail = document.createElement("div");
+    detail.className = "ev-detail";
+    detail.textContent = ev.detail || "";
+
+    row.appendChild(head);
+    row.appendChild(detail);
+    lifecycleEvents.appendChild(row);
+    while (lifecycleEvents.children.length > 50) {
+      lifecycleEvents.removeChild(lifecycleEvents.firstChild);
+    }
+    lifecycleEvents.scrollTop = lifecycleEvents.scrollHeight;
+  }
+
+  function connectEventsSocket() {
+    if (eventsWs) {
+      eventsWs.close();
+      eventsWs = null;
+    }
+    const sock = new WebSocket(buildWsUrl("/ws/events"));
+    eventsWs = sock;
+    sock.addEventListener("message", (event) => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (data.meta) updateMetaTiles(data.meta);
+      if (data.type === "init" && Array.isArray(data.events)) {
+        lifecycleEvents.textContent = "";
+        const slice = data.events.slice(-50);
+        if (slice.length === 0) {
+          const p = document.createElement("p");
+          p.className = "empty-hint";
+          p.textContent = "Waiting for socket events...";
+          lifecycleEvents.appendChild(p);
+        } else {
+          for (const ev of slice) appendLifecycleEvent(ev);
+        }
+      } else if (data.type === "event" && data.event) {
+        appendLifecycleEvent(data.event);
+      }
+    });
   }
 
   async function refreshJoinStatus() {
@@ -385,6 +497,7 @@
     updateHeader();
     renderRooms();
     renderDms();
+    connectEventsSocket();
     msgInput.focus();
   }
 
@@ -394,12 +507,17 @@
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+    if (eventsWs) {
+      eventsWs.close();
+      eventsWs = null;
+    }
     adminLink.hidden = true;
     chatScreen.hidden = true;
     joinScreen.hidden = false;
     messagesEl.textContent = "";
     usersList.textContent = "";
     headerChips.textContent = "";
+    lifecycleEvents.textContent = "";
     dmPeers.clear();
     unreadCounts.clear();
     activeDmUser = null;
@@ -440,6 +558,7 @@
     });
 
     socket.addEventListener("message", (event) => {
+      recordRawFrame("RX", event.data);
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -618,8 +737,15 @@
     const payload = activeDmUser
       ? { type: "chat", to: activeDmUser, text }
       : { type: "chat", text };
-    ws.send(JSON.stringify(payload));
+    const raw = JSON.stringify(payload);
+    ws.send(raw);
+    recordRawFrame("TX", raw);
     msgInput.value = "";
+  });
+
+  protoToggleBtn.addEventListener("click", () => {
+    protoViewer.hidden = !protoViewer.hidden;
+    if (!protoViewer.hidden) renderProtoViewer();
   });
 
   msgInput.addEventListener("input", () => {

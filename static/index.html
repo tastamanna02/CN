@@ -128,6 +128,11 @@
 
         <form id="composer-form" class="composer-wrap">
           <div class="composer">
+            <button id="attach-placeholder-btn" type="button" class="btn-secondary" disabled title="File transfer (coming soon)" aria-label="Attach file (coming soon)">Attach (coming soon)</button>
+            <button id="enc-placeholder-btn" type="button" class="btn-secondary" disabled title="Encryption (coming soon)" aria-label="Encryption lock (coming soon)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+              <span>Lock (coming soon)</span>
+            </button>
             <label for="msg-input" class="sr-only">Message</label>
             <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
             <button type="submit" class="btn-primary">Send</button>
@@ -136,18 +141,45 @@
         </form>
       </section>
 
-      <!-- Right Panel (330px): Socket Lifecycle Placeholder -->
+      <!-- Right Panel (330px): Socket Lifecycle -->
       <aside class="lifecycle-panel">
         <div class="panel-header">
           <h2>Socket lifecycle</h2>
-          <span class="mono-badge">STEP 6</span>
+          <span class="mono-badge">LIVE</span>
         </div>
-        <div class="lifecycle-placeholder">
-          <p class="muted">
-            Live socket lifecycle telemetry (<code>socket</code>, <code>bind</code>,
-            <code>listen</code>, <code>accept</code>, <code>recv</code>, <code>send</code>,
-            <code>close</code>) will be wired here in the next step.
-          </p>
+
+        <div id="lifecycle-events" class="lifecycle-events">
+          <p class="empty-hint">Waiting for socket events...</p>
+        </div>
+
+        <div class="tiles-grid">
+          <div class="tile">
+            <span class="tile-label">BACKLOG</span>
+            <span id="tile-backlog" class="tile-val">-</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">ENCODING</span>
+            <span id="tile-encoding" class="tile-val">UTF-8</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">THREADS</span>
+            <span id="tile-threads" class="tile-val">-</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">PORT</span>
+            <span id="tile-port" class="tile-val">-</span>
+          </div>
+        </div>
+
+        <div class="proto-controls">
+          <button id="proto-toggle-btn" type="button" class="btn-small">Protocol viewer</button>
+        </div>
+
+        <div id="proto-viewer" class="proto-viewer" hidden></div>
+
+        <div class="placeholder-card">
+          <div class="subpanel-title">Layer Map (coming soon)</div>
+          <p class="muted">OSI / TCP-IP layer inspection will be enabled in a later step.</p>
         </div>
       </aside>
     </div>
