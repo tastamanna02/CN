@@ -41,6 +41,14 @@ class ChatHub:
         self._lock = threading.Lock()
         self.connections: dict[str, Connection] = {}
 
+    def nickname_taken(self, name: str) -> bool:
+        """Return True if a connected client already uses the given nickname."""
+        normalized = name.strip().lower()
+        with self._lock:
+            return any(
+                c.nickname.lower() == normalized for c in self.connections.values()
+            )
+
     def add(
         self,
         nickname: str,
