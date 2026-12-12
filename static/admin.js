@@ -96,7 +96,8 @@
         banBtn.addEventListener("click", () => sendAdminCmd("ban", c.nickname));
         tdAct.appendChild(banBtn);
       } else {
-        tdAct.textContent = "admin";
+        tdAct.className = "mono-cell muted";
+        tdAct.textContent = "protected";
       }
       tr.appendChild(tdAct);
       connTbody.appendChild(tr);
