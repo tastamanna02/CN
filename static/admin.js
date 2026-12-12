@@ -1,7 +1,6 @@
 (() => {
   const authScreen = document.getElementById("admin-auth-screen");
-  const authForm = document.getElementById("admin-auth-form");
-  const passInput = document.getElementById("admin-pass-input");
+  const authMsg = document.getElementById("admin-auth-msg");
   const authError = document.getElementById("admin-auth-error");
   const adminDash = document.getElementById("admin-dash");
 
@@ -128,16 +127,29 @@
     serverLog.scrollTop = serverLog.scrollHeight;
   }
 
-  authForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    authError.hidden = true;
-    const password = passInput.value;
+  async function initAdmin() {
+    try {
+      const resp = await fetch("/api/me");
+      if (!resp.ok) {
+        authMsg.textContent = "Not signed in.";
+        authError.textContent = "Please log in as an admin account first.";
+        authError.hidden = false;
+        return;
+      }
+      const me = await resp.json();
+      if (me.role !== "admin") {
+        authMsg.textContent = `Signed in as ${me.username}`;
+        authError.textContent = "Access denied: admin role required.";
+        authError.hidden = false;
+        return;
+      }
+    } catch {
+      authError.textContent = "Unable to verify session.";
+      authError.hidden = false;
+      return;
+    }
+
     ws = new WebSocket(buildAdminWsUrl());
-
-    ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ type: "auth", password }));
-    });
-
     ws.addEventListener("message", (event) => {
       let data;
       try {
@@ -146,7 +158,7 @@
         return;
       }
       if (data.type === "refuse") {
-        authError.textContent = "Invalid admin password.";
+        authError.textContent = "Access denied: admin role required.";
         authError.hidden = false;
         ws.close();
       } else if (data.type === "snapshot") {
@@ -155,5 +167,7 @@
         renderSnapshot(data);
       }
     });
-  });
+  }
+
+  initAdmin();
 })();

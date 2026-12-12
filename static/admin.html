@@ -12,23 +12,15 @@
 <body class="admin-body">
   <main id="admin-auth-screen" class="join-screen">
     <section class="join-card">
-      <div class="brand-row">
-        <span class="status-dot"></span>
-        <h1>NetChat Admin</h1>
-        <span class="mono-badge">RESTRICTED</span>
-      </div>
-      <p class="join-desc">
-        Enter the server <code>ADMIN_PASSWORD</code> to view live connection telemetry,
-        moderate users, and inspect socket logs.
-      </p>
-      <form id="admin-auth-form" class="join-form">
-        <div class="field">
-          <label for="admin-pass-input">Admin Password</label>
-          <input id="admin-pass-input" type="password" required autocomplete="off" />
+      <div class="join-header">
+        <div class="join-brand">
+          <span class="status-dot"></span>
+          <h1>NetChat Admin</h1>
         </div>
-        <p id="admin-auth-error" class="error-banner" hidden></p>
-        <button type="submit" class="btn-primary">Authenticate</button>
-      </form>
+        <p id="admin-auth-msg" class="join-subtitle">Verifying admin session...</p>
+      </div>
+      <p id="admin-auth-error" class="error-banner" hidden></p>
+      <a href="/" class="btn-primary" style="text-align:center; text-decoration:none;">Back to NetChat</a>
     </section>
   </main>
 
