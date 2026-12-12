@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetChat — Network Operations Chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Screen 1: Join -->
+  <main id="join-screen" class="join-screen">
+    <section class="join-card">
+      <div class="brand-row">
+        <span class="status-dot"></span>
+        <h1>NetChat</h1>
+        <span class="mono-badge">WS + TCP:55555</span>
+      </div>
+      <p class="join-desc">
+        Real-time chat bridged across two transport layers. Browser clients connect over
+        <strong>WebSocket</strong> (<code>/ws</code>) while terminal clients connect over a
+        raw multi-threaded <strong>TCP socket</strong> (<code>port 55555</code>), sharing one
+        central <code>ChatHub</code>.
+      </p>
+
+      <form id="join-form" class="join-form">
+        <div class="field">
+          <label for="nick-input">Nickname</label>
+          <input id="nick-input" type="text" placeholder="e.g. alice" maxlength="32" required autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="room-input">Room</label>
+          <input id="room-input" type="text" value="general" placeholder="general" maxlength="32" autocomplete="off" />
+        </div>
+
+        <div class="field">
+          <label for="admin-input">Admin Password <span class="muted">(optional)</span></label>
+          <input id="admin-input" type="password" placeholder="Leave blank for standard user" autocomplete="off" />
+        </div>
+
+        <p id="join-error" class="error-banner" hidden></p>
+
+        <button id="join-btn" type="submit" class="btn-primary">Connect to Hub</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- Screen 2: Chat -->
+  <div id="chat-screen" class="chat-screen" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="status-dot online"></span>
+        <span class="brand-title">NetChat</span>
+        <span id="me-badge" class="mono-badge"></span>
+      </div>
+      <div class="topbar-right">
+        <span id="conn-state" class="conn-pill">CONNECTED</span>
+        <button id="disconnect-btn" type="button" class="btn-secondary">Disconnect</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <section class="sidebar-section">
+          <h2>Rooms</h2>
+          <div id="rooms-list" class="nav-list"></div>
+          <form id="room-form" class="mini-form">
+            <label for="custom-room-input" class="sr-only">Join room</label>
+            <input id="custom-room-input" type="text" placeholder="Join room..." maxlength="32" autocomplete="off" />
+            <button type="submit" class="btn-small">Go</button>
+          </form>
+        </section>
+
+        <section class="sidebar-section">
+          <h2>Direct Messages</h2>
+          <div id="dm-list" class="nav-list">
+            <p class="empty-hint">Click an online user to DM</p>
+          </div>
+        </section>
+
+        <section class="sidebar-section grow">
+          <h2>Online Users <span id="user-count" class="count-pill">0</span></h2>
+          <ul id="users-list" class="users-list"></ul>
+        </section>
+      </aside>
+
+      <!-- Center Feed + Composer -->
+      <section class="chat-main">
+        <div class="chat-header">
+          <div>
+            <h2 id="active-target">#general</h2>
+            <span id="active-subtitle" class="muted">Shared WS + TCP room</span>
+          </div>
+          <button id="back-to-room-btn" type="button" class="btn-small" hidden>Back to Room</button>
+        </div>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+
+        <form id="composer-form" class="composer">
+          <label for="msg-input" class="sr-only">Message</label>
+          <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
+          <button type="submit" class="btn-primary">Send</button>
+        </form>
+      </section>
+
+      <!-- Right Panel: Socket Lifecycle Placeholder -->
+      <aside class="lifecycle-panel">
+        <div class="panel-header">
+          <h2>Socket lifecycle</h2>
+          <span class="mono-badge">LIVE</span>
+        </div>
+        <div id="lifecycle-body" class="lifecycle-body">
+          <p class="muted">
+            Live socket state transitions, TCP/WS frame telemetry, and connection metrics
+            will appear here in the next phase.
+          </p>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

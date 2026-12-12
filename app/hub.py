@@ -115,6 +115,114 @@ class ChatHub:
             ]
         return sorted(users)
 
+    def online_user_details(self, room: str | None = None) -> list[dict[str, str]]:
+        """Return sorted user metadata dicts ({nickname, kind, room}) for UI tags."""
+        with self._lock:
+            details = [
+                {"nickname": c.nickname, "kind": c.kind, "room": c.room}
+                for c in self.connections.values()
+                if room is None or c.room == room
+            ]
+        return sorted(details, key=lambda u: u["nickname"].lower())
+
+    def move_room(self, conn_id: str, new_room: str) -> tuple[str, str] | None:
+        """Move a connection to a new room under the lock, returning (old_room, new_room)."""
+        with self._lock:
+            conn = self.connections.get(conn_id)
+            if conn is None:
+                return None
+            old_room = conn.room
+            conn.room = new_room
+            return old_room, new_room
+
+    def broadcast_users(self, room: str) -> None:
+        """Broadcast the current online user list (with WS/TCP tags) to a room."""
+        self.broadcast(
+            room,
+            protocol.build("users", room=room, users=self.online_user_details(room)),
+        )
+
+    def dispatch(self, conn: Connection, msg: dict[str, Any]) -> None:
+        """Handle a parsed protocol message from either a TCP or WebSocket client."""
+        msg_type = msg["type"]
+
+        if msg_type == "chat":
+            text = str(msg.get("text", "")).strip()
+            if not text:
+                return
+            target_user = msg.get("to")
+            if isinstance(target_user, str) and target_user.strip():
+                recipient = target_user.strip()
+                dm_payload = protocol.build(
+                    "chat",
+                    sender=conn.nickname,
+                    kind=conn.kind,
+                    to=recipient,
+                    room=conn.room,
+                    text=text,
+                )
+                if self.send_to(recipient, dm_payload):
+                    if recipient.lower() != conn.nickname.lower():
+                        conn.send(dm_payload)
+                else:
+                    conn.send(
+                        protocol.build("error", message=f"User '{recipient}' is not online.")
+                    )
+            else:
+                self.broadcast(
+                    conn.room,
+                    protocol.build(
+                        "chat",
+                        sender=conn.nickname,
+                        kind=conn.kind,
+                        room=conn.room,
+                        text=text,
+                    ),
+                )
+        elif msg_type == "join":
+            new_room = str(msg.get("room", "")).strip() or "general"
+            if new_room == conn.room:
+                return
+            moved = self.move_room(conn.conn_id, new_room)
+            if moved is None:
+                return
+            old_room, _ = moved
+            self.broadcast(
+                old_room,
+                protocol.build(
+                    "leave",
+                    sender=conn.nickname,
+                    kind=conn.kind,
+                    room=old_room,
+                    text=f"{conn.nickname} left #{old_room}",
+                ),
+            )
+            self.broadcast_users(old_room)
+            conn.send(
+                protocol.build(
+                    "hello",
+                    sender="server",
+                    room=new_room,
+                    text=f"Joined #{new_room}",
+                    users=self.online_user_details(new_room),
+                )
+            )
+            self.broadcast(
+                new_room,
+                protocol.build(
+                    "join",
+                    sender=conn.nickname,
+                    kind=conn.kind,
+                    room=new_room,
+                    text=f"{conn.nickname} joined #{new_room}",
+                ),
+            )
+            self.broadcast_users(new_room)
+        elif msg_type == "ping":
+            conn.send(protocol.build("pong"))
+        else:
+            conn.send(protocol.build("error", message=f"Unsupported message type: {msg_type}"))
+
 
 # Shared singleton hub used by both the TCP server and WebSocket server.
 hub = ChatHub()

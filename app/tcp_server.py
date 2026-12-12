@@ -1,4 +1,4 @@
-"""Phase 2: Multi-threaded TCP server using newline-delimited JSON protocol and ChatHub."""
+"""Multi-threaded TCP server using newline-delimited JSON protocol and shared ChatHub."""
 
 import socket
 import threading
@@ -21,27 +21,8 @@ def _make_tcp_sender(client: socket.socket):
     return _send
 
 
-def _process_message(conn: Connection, msg: dict) -> None:
-    """Dispatch a single parsed JSON protocol message from a TCP client."""
-    msg_type = msg["type"]
-
-    if msg_type == "chat":
-        text = str(msg.get("text", "")).strip()
-        if not text:
-            return
-        hub.broadcast(
-            conn.room,
-            protocol.build("chat", sender=conn.nickname, room=conn.room, text=text),
-        )
-    elif msg_type == "ping":
-        conn.send(protocol.build("pong"))
-    else:
-        conn.send(protocol.build("error", message=f"Unsupported message type: {msg_type}"))
-
-
 def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
     """Read framed JSON lines from a TCP client until disconnect or error."""
-    # Process any lines already buffered during the handshake recv().
     try:
         while True:
             # recv: read raw TCP stream chunks; LineReader splits them on '\n'.
@@ -53,7 +34,7 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
             for line in reader.feed(data):
                 try:
                     msg = protocol.parse(line)
-                    _process_message(conn, msg)
+                    hub.dispatch(conn, msg)
                 except ProtocolError as exc:
                     conn.send(protocol.build("error", message=str(exc)))
     except OSError:
@@ -72,10 +53,12 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
                 protocol.build(
                     "leave",
                     sender=removed.nickname,
+                    kind=removed.kind,
                     room=removed.room,
                     text=f"{removed.nickname} left the chat",
                 ),
             )
+            hub.broadcast_users(removed.room)
 
 
 def _read_handshake_nick(client: socket.socket, reader: LineReader) -> str | None:
@@ -136,7 +119,7 @@ def receive(server: socket.socket) -> None:
                 sender="server",
                 room=conn.room,
                 text="Connected to the server!",
-                users=hub.online_users(conn.room),
+                users=hub.online_user_details(conn.room),
             )
             conn.send(welcome)
 
@@ -145,10 +128,12 @@ def receive(server: socket.socket) -> None:
                 protocol.build(
                     "join",
                     sender=nickname,
+                    kind="TCP",
                     room=conn.room,
                     text=f"{nickname} joined the chat",
                 ),
             )
+            hub.broadcast_users(conn.room)
 
             # threading: one dedicated daemon thread per connected TCP client.
             thread = threading.Thread(
@@ -156,6 +141,9 @@ def receive(server: socket.socket) -> None:
             )
             thread.start()
         except (OSError, ProtocolError) as exc:
+            # Exit cleanly when the listening socket is closed during shutdown.
+            if isinstance(exc, OSError) and server.fileno() == -1:
+                break
             print(f"[ERROR] Accept/handshake failed: {exc}")
             if client is not None:
                 try:
@@ -168,8 +156,8 @@ def receive(server: socket.socket) -> None:
                     pass
 
 
-def main() -> None:
-    """Create, bind, listen on the TCP socket, and enter the accept loop."""
+def create_server_socket() -> socket.socket:
+    """Create, bind, and listen on the configured TCP server socket."""
     # socket: create an IPv4 (AF_INET) TCP stream (SOCK_STREAM) socket.
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -182,7 +170,20 @@ def main() -> None:
     # listen: mark the socket as passive with a pending connection backlog.
     server.listen(TCP_BACKLOG)
     print(f"[LISTEN] Listening with backlog={TCP_BACKLOG}")
+    return server
 
+
+def start_in_background() -> tuple[socket.socket, threading.Thread]:
+    """Start the TCP accept loop in a daemon thread and return (server_socket, thread)."""
+    server = create_server_socket()
+    thread = threading.Thread(target=receive, args=(server,), daemon=True)
+    thread.start()
+    return server, thread
+
+
+def main() -> None:
+    """Standalone entrypoint for running only the TCP server."""
+    server = create_server_socket()
     try:
         receive(server)
     except KeyboardInterrupt:
