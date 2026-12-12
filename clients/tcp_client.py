@@ -1,5 +1,6 @@
-"""Phase 2: TCP terminal client speaking newline-delimited JSON protocol."""
+"""Phase 4: TCP terminal client with admin auth, /kick, /ban, refuse, and ban handling."""
 
+import getpass
 import os
 import socket
 import sys
@@ -33,23 +34,48 @@ def _format_message(msg: dict) -> str:
     if msg_type in ("join", "leave", "hello"):
         return f"* {text}"
     if msg_type == "error":
-        return f"[ERROR] {msg.get('message', 'Unknown error')}"
+        return f"[ERROR] {msg.get('text') or msg.get('message') or 'Unknown error'}"
     if msg_type == "pong":
         return "[PONG]"
     return f"[{msg_type}] {msg}"
 
 
-def receive(client: socket.socket, nickname: str, stop_event: threading.Event) -> None:
-    """Receive loop: frame incoming TCP bytes with LineReader and handle JSON messages."""
+def _prompt_password() -> str:
+    """Prompt for admin password (hidden in TTY, plain stdin when piped)."""
+    if sys.stdin.isatty():
+        return getpass.getpass("Admin password: ")
+    print("Admin password: ", end="", flush=True)
+    return input()
+
+
+def _stop_client(
+    client: socket.socket, stop_event: threading.Event, ready_event: threading.Event
+) -> None:
+    """Signal both receive and write threads to stop and close the TCP socket."""
+    stop_event.set()
+    ready_event.set()
+    try:
+        client.close()
+    except OSError:
+        pass
+
+
+def receive(
+    client: socket.socket,
+    nickname: str,
+    stop_event: threading.Event,
+    ready_event: threading.Event,
+) -> None:
+    """Receive loop: handle handshake/auth, incoming chat, and refuse/ban/kicked."""
     reader = LineReader()
     while not stop_event.is_set():
         try:
             # recv: read raw bytes from the TCP stream; LineReader handles framing.
             data = client.recv(1024)
             if not data:
-                print("\n[DISCONNECTED] Server closed the connection.")
-                stop_event.set()
-                client.close()
+                if not stop_event.is_set():
+                    print("\n[DISCONNECTED] Server closed the connection.")
+                _stop_client(client, stop_event, ready_event)
                 break
 
             for line in reader.feed(data):
@@ -59,24 +85,45 @@ def receive(client: socket.socket, nickname: str, stop_event: threading.Event) -
                     print(f"[PROTOCOL ERROR] {exc}")
                     continue
 
-                if msg["type"] == "nick":
-                    # sendall: reply to the server's JSON nick handshake.
+                mtype = msg["type"]
+                if mtype == "nick":
                     client.sendall(protocol.build("nick", name=nickname))
+                elif mtype == "pass":
+                    password = _prompt_password()
+                    client.sendall(protocol.build("auth", password=password))
+                elif mtype == "refuse":
+                    print("[REFUSED] Invalid admin password. Connection refused.")
+                    _stop_client(client, stop_event, ready_event)
+                    return
+                elif mtype == "ban":
+                    print("[BANNED] You are banned from this server.")
+                    _stop_client(client, stop_event, ready_event)
+                    return
+                elif mtype == "kicked":
+                    print(f"[KICKED] {msg.get('text', 'You were kicked by an admin')}")
+                    _stop_client(client, stop_event, ready_event)
+                    return
+                elif mtype == "hello":
+                    print(_format_message(msg))
+                    ready_event.set()
+                elif mtype == "users":
+                    pass
                 else:
                     print(_format_message(msg))
         except OSError:
             if not stop_event.is_set():
                 print("\n[ERROR] Connection to server lost.")
-            stop_event.set()
-            try:
-                client.close()
-            except OSError:
-                pass
+            _stop_client(client, stop_event, ready_event)
             break
 
 
-def write(client: socket.socket, stop_event: threading.Event) -> None:
-    """Write loop: read user input and send JSON chat messages."""
+def write(
+    client: socket.socket,
+    stop_event: threading.Event,
+    ready_event: threading.Event,
+) -> None:
+    """Write loop: wait until handshake finishes, then read input and send JSON."""
+    ready_event.wait()
     while not stop_event.is_set():
         try:
             text = input()
@@ -86,15 +133,10 @@ def write(client: socket.socket, stop_event: threading.Event) -> None:
                 continue
             client.sendall(protocol.build("chat", text=text))
         except (EOFError, KeyboardInterrupt):
-            stop_event.set()
-            try:
-                # close: tear down the TCP connection cleanly on exit.
-                client.close()
-            except OSError:
-                pass
+            _stop_client(client, stop_event, ready_event)
             break
         except OSError:
-            stop_event.set()
+            _stop_client(client, stop_event, ready_event)
             break
 
 
@@ -109,15 +151,16 @@ def main() -> None:
     client.connect((SERVER_HOST, SERVER_PORT))
 
     stop_event = threading.Event()
+    ready_event = threading.Event()
 
     # threading: separate threads for non-blocking concurrent receive and send.
     receive_thread = threading.Thread(
-        target=receive, args=(client, nickname, stop_event), daemon=True
+        target=receive, args=(client, nickname, stop_event, ready_event), daemon=True
     )
     receive_thread.start()
 
     write_thread = threading.Thread(
-        target=write, args=(client, stop_event), daemon=True
+        target=write, args=(client, stop_event, ready_event), daemon=True
     )
     write_thread.start()
 
@@ -127,12 +170,14 @@ def main() -> None:
             if not receive_thread.is_alive():
                 break
     except KeyboardInterrupt:
-        stop_event.set()
-        try:
-            client.close()
-        except OSError:
-            pass
+        _stop_client(client, stop_event, ready_event)
         print("\n[EXIT] Disconnected.")
+    finally:
+        # write_thread may be blocked in input(); flush and exit cleanly without
+        # triggering Python's BufferedReader shutdown lock error on Windows.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
 
 
 if __name__ == "__main__":

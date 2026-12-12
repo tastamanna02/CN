@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from app import protocol
+from app import db, protocol
 
 
 @dataclass
@@ -19,6 +19,8 @@ class Connection:
     kind: str  # "TCP" or "WS"
     send: Callable[[bytes], None]
     remote_addr: str
+    is_admin: bool = False
+    close: Callable[[], None] = field(default=lambda: None)
     connected_at: float = field(default_factory=time.time)
     bytes_in: int = 0
     bytes_out: int = 0
@@ -39,6 +41,8 @@ class ChatHub:
         send: Callable[[bytes], None],
         remote_addr: str,
         room: str = "general",
+        is_admin: bool = False,
+        close: Callable[[], None] | None = None,
     ) -> Connection | None:
         """Register a new connection if nickname is not already taken.
 
@@ -56,6 +60,8 @@ class ChatHub:
                 kind=kind,
                 send=send,
                 remote_addr=remote_addr,
+                is_admin=is_admin,
+                close=close or (lambda: None),
             )
             self.connections[conn_id] = conn
             return conn
@@ -142,6 +148,92 @@ class ChatHub:
             protocol.build("users", room=room, users=self.online_user_details(room)),
         )
 
+    def kick_user(
+        self,
+        nickname: str,
+        reason: str = "You were kicked by an admin",
+        broadcast_text: str | None = None,
+    ) -> bool:
+        """Remove a user by nickname, notify them, close their socket, and broadcast."""
+        with self._lock:
+            target = next(
+                (c for c in self.connections.values() if c.nickname.lower() == nickname.lower()),
+                None,
+            )
+            if target is None or target.conn_id not in self.connections:
+                return False
+            self.connections.pop(target.conn_id, None)
+
+        try:
+            target.send(protocol.build("kicked", text=reason))
+        except Exception:
+            pass
+        try:
+            target.close()
+        except Exception:
+            pass
+
+        notice = broadcast_text or f"{target.nickname} was kicked by an admin"
+        self.broadcast(
+            target.room,
+            protocol.build(
+                "leave",
+                sender=target.nickname,
+                kind=target.kind,
+                room=target.room,
+                text=notice,
+            ),
+        )
+        self.broadcast_users(target.room)
+        return True
+
+    def _handle_command(self, conn: Connection, raw_cmd: str) -> None:
+        """Parse and execute slash commands strictly on the server."""
+        if not conn.is_admin:
+            err = "Commands can only be executed by admin"
+            conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        parts = raw_cmd.strip().split(maxsplit=1)
+        cmd = parts[0].lower()
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        if cmd == "/kick":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /kick <nickname>", message="Usage: /kick <nickname>"))
+                return
+            if arg.lower() == conn.nickname.lower():
+                conn.send(protocol.build("error", text="Cannot kick yourself.", message="Cannot kick yourself."))
+                return
+            if not self.kick_user(arg):
+                msg = f"User '{arg}' is not online."
+                conn.send(protocol.build("error", text=msg, message=msg))
+        elif cmd == "/ban":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /ban <nickname>", message="Usage: /ban <nickname>"))
+                return
+            if arg.lower() == conn.nickname.lower():
+                conn.send(protocol.build("error", text="Cannot ban yourself.", message="Cannot ban yourself."))
+                return
+            db.add_ban(arg)
+            kicked = self.kick_user(
+                arg,
+                reason="You were banned by an admin",
+                broadcast_text=f"{arg} was banned by an admin",
+            )
+            if not kicked:
+                conn.send(
+                    protocol.build(
+                        "hello",
+                        sender="server",
+                        room=conn.room,
+                        text=f"Banned offline user '{arg}'.",
+                    )
+                )
+        else:
+            msg = f"Unknown command: {cmd}"
+            conn.send(protocol.build("error", text=msg, message=msg))
+
     def dispatch(self, conn: Connection, msg: dict[str, Any]) -> None:
         """Handle a parsed protocol message from either a TCP or WebSocket client."""
         msg_type = msg["type"]
@@ -149,6 +241,9 @@ class ChatHub:
         if msg_type == "chat":
             text = str(msg.get("text", "")).strip()
             if not text:
+                return
+            if text.startswith("/"):
+                self._handle_command(conn, text)
                 return
             target_user = msg.get("to")
             if isinstance(target_user, str) and target_user.strip():
@@ -179,6 +274,11 @@ class ChatHub:
                         text=text,
                     ),
                 )
+        elif msg_type == "cmd":
+            cmd_name = str(msg.get("cmd", "")).strip()
+            target = str(msg.get("target", "")).strip()
+            raw = f"/{cmd_name} {target}".strip() if cmd_name else ""
+            self._handle_command(conn, raw)
         elif msg_type == "join":
             new_room = str(msg.get("room", "")).strip() or "general"
             if new_room == conn.room:

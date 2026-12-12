@@ -1,10 +1,11 @@
 """Multi-threaded TCP server using newline-delimited JSON protocol and shared ChatHub."""
 
+import hmac
 import socket
 import threading
 
-from app import protocol
-from app.config import HOST, TCP_BACKLOG, TCP_PORT
+from app import db, protocol
+from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT
 from app.hub import Connection, hub
 from app.protocol import LineReader, ProtocolError
 
@@ -61,19 +62,26 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
             hub.broadcast_users(removed.room)
 
 
-def _read_handshake_nick(client: socket.socket, reader: LineReader) -> str | None:
-    """Wait for the client's {type:'nick', name:...} handshake message."""
+def _read_next_message(client: socket.socket, reader: LineReader) -> dict | None:
+    """Read and parse the next framed JSON message from a TCP socket."""
     while True:
         data = client.recv(1024)
         if not data:
             return None
         lines = reader.feed(data)
         if lines:
-            msg = protocol.parse(lines[0])
-            if msg["type"] != "nick":
-                raise ProtocolError("Expected 'nick' handshake message.")
-            name = str(msg.get("name", "")).strip()
-            return name or None
+            return protocol.parse(lines[0])
+
+
+def _read_handshake_nick(client: socket.socket, reader: LineReader) -> str | None:
+    """Wait for the client's {type:'nick', name:...} handshake message."""
+    msg = _read_next_message(client, reader)
+    if msg is None:
+        return None
+    if msg["type"] != "nick":
+        raise ProtocolError("Expected 'nick' handshake message.")
+    name = str(msg.get("name", "")).strip()
+    return name or None
 
 
 def receive(server: socket.socket) -> None:
@@ -96,6 +104,29 @@ def receive(server: socket.socket) -> None:
                 client.close()
                 continue
 
+            # Check SQLite ban list before admitting client.
+            if db.is_banned(nickname):
+                client.sendall(protocol.build("ban"))
+                client.close()
+                print(f"[BAN] Rejected banned user '{nickname}' from {addr_str}")
+                continue
+
+            is_admin = False
+            if nickname.lower() == "admin":
+                client.sendall(protocol.build("pass"))
+                auth_msg = _read_next_message(client, reader)
+                if auth_msg is None or auth_msg.get("type") != "auth":
+                    client.sendall(protocol.build("refuse"))
+                    client.close()
+                    continue
+                password = str(auth_msg.get("password", ""))
+                if not hmac.compare_digest(password, ADMIN_PASSWORD):
+                    client.sendall(protocol.build("refuse"))
+                    client.close()
+                    print(f"[AUTH FAIL] Wrong admin password from {addr_str}")
+                    continue
+                is_admin = True
+
             sender = _make_tcp_sender(client)
             conn = hub.add(
                 nickname=nickname,
@@ -103,6 +134,8 @@ def receive(server: socket.socket) -> None:
                 send=sender,
                 remote_addr=addr_str,
                 room="general",
+                is_admin=is_admin,
+                close=lambda c=client: c.close(),
             )
             if conn is None:
                 # Duplicate nickname: reject with error and close.
@@ -183,6 +216,7 @@ def start_in_background() -> tuple[socket.socket, threading.Thread]:
 
 def main() -> None:
     """Standalone entrypoint for running only the TCP server."""
+    db.init_db()
     server = create_server_socket()
     try:
         receive(server)

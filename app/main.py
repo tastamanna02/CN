@@ -1,21 +1,23 @@
 """FastAPI web server + WebSocket endpoint sharing ChatHub with the TCP server."""
 
 import asyncio
+import hmac
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
-from app import protocol, tcp_server
-from app.config import HOST, WEB_PORT
+from app import db, protocol, tcp_server
+from app.config import ADMIN_PASSWORD, HOST, WEB_PORT
 from app.hub import hub
 from app.protocol import ProtocolError
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Start the raw TCP server in a background thread on startup and close on exit."""
+    """Initialize SQLite DB, start TCP server in background thread, and clean up on exit."""
+    db.init_db()
     server_socket, _tcp_thread = tcp_server.start_in_background()
     try:
         yield
@@ -69,12 +71,37 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             await websocket.close(code=1008)
             return
 
+        if db.is_banned(nickname):
+            await websocket.send_text(
+                protocol.build("ban").decode("utf-8").rstrip("\n")
+            )
+            await websocket.close(code=1008)
+            return
+
+        is_admin = False
+        if nickname.lower() == "admin":
+            await websocket.send_text(
+                protocol.build("pass").decode("utf-8").rstrip("\n")
+            )
+            raw_auth = await websocket.receive_text()
+            auth_msg = protocol.parse(raw_auth)
+            password = str(auth_msg.get("password", ""))
+            if auth_msg.get("type") != "auth" or not hmac.compare_digest(password, ADMIN_PASSWORD):
+                await websocket.send_text(
+                    protocol.build("refuse").decode("utf-8").rstrip("\n")
+                )
+                await websocket.close(code=1008)
+                return
+            is_admin = True
+
         conn = hub.add(
             nickname=nickname,
             kind="WS",
             send=_make_ws_sender(websocket, loop),
             remote_addr=addr_str,
             room=room,
+            is_admin=is_admin,
+            close=lambda: asyncio.run_coroutine_threadsafe(websocket.close(code=1008), loop),
         )
         if conn is None:
             await websocket.send_text(

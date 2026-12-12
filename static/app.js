@@ -6,6 +6,7 @@
   const joinForm = document.getElementById("join-form");
   const nickInput = document.getElementById("nick-input");
   const roomInput = document.getElementById("room-input");
+  const adminInput = document.getElementById("admin-input");
   const joinError = document.getElementById("join-error");
 
   const meBadge = document.getElementById("me-badge");
@@ -230,7 +231,18 @@
         return;
       }
 
-      if (msg.type === "hello") {
+      if (msg.type === "pass") {
+        socket.send(JSON.stringify({ type: "auth", password: adminInput.value }));
+      } else if (msg.type === "refuse") {
+        socket.close();
+        exitToJoinScreen("Refused: invalid admin password.");
+      } else if (msg.type === "ban") {
+        socket.close();
+        exitToJoinScreen("You are banned from this server.");
+      } else if (msg.type === "kicked") {
+        socket.close();
+        exitToJoinScreen(msg.text || "You were kicked by an admin.");
+      } else if (msg.type === "hello") {
         currentRoom = msg.room || room;
         knownRooms.add(currentRoom);
         if (!joined) {
@@ -261,10 +273,11 @@
       } else if (msg.type === "users" && Array.isArray(msg.users)) {
         renderUsers(msg.users);
       } else if (msg.type === "error") {
+        const errText = msg.text || msg.message || "Unknown error";
         if (!joined) {
-          showJoinError(msg.message || "Connection rejected.");
+          showJoinError(errText);
         } else {
-          appendSystemMessage(`[ERROR] ${msg.message}`, true);
+          appendSystemMessage(`[ERROR] ${errText}`, true);
         }
       }
     });
