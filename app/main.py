@@ -1,9 +1,10 @@
 """FastAPI web server + WebSocket endpoint sharing ChatHub with the TCP server."""
 
 import asyncio
-import hmac
 import json
+import secrets
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -293,17 +294,404 @@ async def api_me(request: Request) -> dict:
         "username": user["username"],
         "display_name": user["display_name"],
         "role": user["role"],
+        "find_mode": user.get("find_mode", "anyone_with_username"),
     }
+
+
+def _require_user(request: Request) -> dict:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = auth.get_user_from_token(token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    if db.is_banned(user["username"]):
+        raise HTTPException(status_code=403, detail="This account is banned")
+    return user
+
+
+class SettingsBody(BaseModel):
+    display_name: str | None = None
+    find_mode: str | None = None
+
+
+class UsernameBody(BaseModel):
+    username: str
+
+
+class CreateRoomBody(BaseModel):
+    name: str
+    visibility: str = "private"
+    description: str = ""
+
+
+class RedeemBody(BaseModel):
+    token: str
+
+
+@app.patch("/api/me/settings")
+async def api_update_settings(body: SettingsBody, request: Request) -> dict:
+    user = _require_user(request)
+    dname = None
+    if body.display_name is not None:
+        try:
+            dname = auth.validate_display_name(body.display_name, user["username"])
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    fmode = None
+    if body.find_mode is not None:
+        if body.find_mode not in ("anyone_with_username", "invite_only"):
+            raise HTTPException(status_code=400, detail="Invalid find_mode")
+        fmode = body.find_mode
+    updated = db.update_user_settings(user["id"], display_name=dname, find_mode=fmode)
+    return {
+        "username": updated["username"],
+        "display_name": updated["display_name"],
+        "role": updated["role"],
+        "find_mode": updated["find_mode"],
+    }
+
+
+@app.get("/api/users/lookup")
+async def api_lookup_user(username: str, request: Request) -> dict:
+    user = _require_user(request)
+    try:
+        auth.check_user_action_rate(user["id"], "lookup")
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    target = db.get_user_by_username(username.strip())
+    if (
+        target is None
+        or target["id"] == user["id"]
+        or target.get("find_mode") != "anyone_with_username"
+        or db.is_blocked_either(user["id"], target["id"])
+    ):
+        raise HTTPException(status_code=404, detail="No user found")
+    return {"username": target["username"], "display_name": target["display_name"]}
+
+
+@app.get("/api/contacts")
+async def api_get_contacts(request: Request) -> dict:
+    user = _require_user(request)
+    contacts = db.get_contacts(user["id"])
+    for c in contacts:
+        c["online"] = hub.nickname_taken(c["username"])
+    return {"contacts": contacts}
+
+
+@app.delete("/api/contacts/{username}")
+async def api_remove_contact(username: str, request: Request) -> dict:
+    user = _require_user(request)
+    target = db.get_user_by_username(username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Contact not found")
+    db.remove_contact_pair(user["id"], target["id"])
+    hub.send_to(user["username"], protocol.build("contact_removed", username=target["username"]))
+    hub.send_to(target["username"], protocol.build("contact_removed", username=user["username"]))
+    return {"ok": True}
+
+
+@app.get("/api/requests")
+async def api_get_requests(request: Request) -> dict:
+    user = _require_user(request)
+    return db.get_requests_for_user(user["id"])
+
+
+@app.post("/api/requests")
+async def api_send_request(body: UsernameBody, request: Request) -> dict:
+    user = _require_user(request)
+    target = db.get_user_by_username(body.username.strip())
+    if target is None or target["id"] == user["id"] or db.is_blocked_either(user["id"], target["id"]):
+        raise HTTPException(status_code=404, detail="No user found")
+    if target.get("find_mode") != "anyone_with_username":
+        # Check if target already sent a request to user (reciprocal allowed)
+        reqs = db.get_requests_for_user(user["id"])
+        has_incoming = any(r["username"].lower() == target["username"].lower() for r in reqs["incoming"])
+        if not has_incoming:
+            raise HTTPException(status_code=404, detail="No user found")
+
+    outcome, req_data = db.create_contact_request(user["id"], target["id"])
+    if outcome == "auto_accepted":
+        hub.send_to(
+            user["username"],
+            protocol.build("contact_added", username=target["username"], display_name=target["display_name"], online=hub.nickname_taken(target["username"])),
+        )
+        hub.send_to(
+            target["username"],
+            protocol.build("contact_added", username=user["username"], display_name=user["display_name"], online=hub.nickname_taken(user["username"])),
+        )
+    elif outcome == "created":
+        hub.send_to(
+            target["username"],
+            protocol.build("contact_request", id=req_data["id"], username=user["username"], display_name=user["display_name"]),
+        )
+    return {"outcome": outcome, "request": req_data}
+
+
+@app.post("/api/requests/{req_id}/{action}")
+async def api_resolve_request(req_id: int, action: str, request: Request) -> dict:
+    user = _require_user(request)
+    if action not in ("accept", "decline", "cancel"):
+        raise HTTPException(status_code=400, detail="Invalid action")
+    resolved = db.resolve_contact_request(req_id, user["id"], action)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if action == "accept":
+        other = db.get_user_by_id(resolved["from_user"])
+        if other:
+            hub.send_to(
+                user["username"],
+                protocol.build("contact_added", username=other["username"], display_name=other["display_name"], online=hub.nickname_taken(other["username"])),
+            )
+            hub.send_to(
+                other["username"],
+                protocol.build("contact_added", username=user["username"], display_name=user["display_name"], online=hub.nickname_taken(user["username"])),
+            )
+    return {"ok": True, "status": resolved["status"]}
+
+
+@app.get("/api/blocks")
+async def api_get_blocks(request: Request) -> dict:
+    user = _require_user(request)
+    return {"blocked": db.get_blocked_users(user["id"])}
+
+
+@app.post("/api/blocks")
+async def api_block_user(body: UsernameBody, request: Request) -> dict:
+    user = _require_user(request)
+    target = db.get_user_by_username(body.username.strip())
+    if target is None or target["id"] == user["id"]:
+        raise HTTPException(status_code=404, detail="User not found")
+    db.add_block(user["id"], target["id"])
+    return {"ok": True}
+
+
+@app.delete("/api/blocks/{username}")
+async def api_unblock_user(username: str, request: Request) -> dict:
+    user = _require_user(request)
+    target = db.get_user_by_username(username.strip())
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    db.remove_block(user["id"], target["id"])
+    return {"ok": True}
+
+
+@app.post("/api/invites/user")
+async def api_create_user_invite(request: Request) -> dict:
+    user = _require_user(request)
+    db.revoke_user_invites("user", user["id"], user["id"])
+    raw_token = secrets.token_urlsafe(24)
+    expires_at = time.time() + 24 * 60 * 60
+    db.create_invite(auth.hash_token(raw_token), "user", user["id"], user["id"], expires_at, max_uses=20)
+    return {"token": raw_token, "link": f"/invite/{raw_token}", "expires_at": expires_at}
+
+
+def _extract_invite_token(raw: str) -> str:
+    s = raw.strip()
+    if "/invite/" in s:
+        s = s.split("/invite/", 1)[1]
+    return s.strip("/ ")
+
+
+@app.get("/api/invites/preview")
+async def api_preview_invite(token: str, request: Request) -> dict:
+    user = _require_user(request)
+    try:
+        auth.check_user_action_rate(user["id"], "invite")
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    clean = _extract_invite_token(token)
+    inv = db.get_invite_by_hash(auth.hash_token(clean))
+    if inv is None or inv["revoked"] or inv["expires_at"] <= time.time() or inv["uses"] >= inv["max_uses"]:
+        raise HTTPException(status_code=404, detail="Invite is invalid or expired")
+    if inv["kind"] == "user":
+        target = db.get_user_by_id(inv["target_id"])
+        if target is None:
+            raise HTTPException(status_code=404, detail="Invite is invalid")
+        return {"kind": "user", "username": target["username"], "display_name": target["display_name"]}
+    room = db.get_room_by_id(inv["target_id"])
+    if room is None:
+        raise HTTPException(status_code=404, detail="Group no longer exists")
+    return {"kind": "room", "room_id": room["id"], "name": room["name"], "description": room["description"]}
+
+
+@app.post("/api/invites/redeem")
+async def api_redeem_invite(body: RedeemBody, request: Request) -> dict:
+    user = _require_user(request)
+    try:
+        auth.check_user_action_rate(user["id"], "invite")
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    clean = _extract_invite_token(body.token)
+    thash = auth.hash_token(clean)
+    inv = db.get_invite_by_hash(thash)
+    if inv is None or inv["revoked"] or inv["expires_at"] <= time.time() or inv["uses"] >= inv["max_uses"]:
+        raise HTTPException(status_code=400, detail="Invite is invalid, expired, or used up")
+
+    if inv["kind"] == "user":
+        target = db.get_user_by_id(inv["target_id"])
+        if target is None or target["id"] == user["id"]:
+            raise HTTPException(status_code=400, detail="Cannot redeem your own invite")
+        if db.is_blocked_either(user["id"], target["id"]):
+            raise HTTPException(status_code=403, detail="Cannot add this user")
+        db.add_contact_pair(user["id"], target["id"])
+        db.increment_invite_use(thash)
+        hub.send_to(
+            user["username"],
+            protocol.build("contact_added", username=target["username"], display_name=target["display_name"], online=hub.nickname_taken(target["username"])),
+        )
+        hub.send_to(
+            target["username"],
+            protocol.build("contact_added", username=user["username"], display_name=user["display_name"], online=hub.nickname_taken(user["username"])),
+        )
+        return {"kind": "user", "username": target["username"], "display_name": target["display_name"]}
+
+    room = db.get_room_by_id(inv["target_id"])
+    if room is None:
+        raise HTTPException(status_code=404, detail="Group no longer exists")
+    db.add_room_member(room["id"], user["id"], role="member")
+    db.increment_invite_use(thash)
+    hub.send_to(user["username"], protocol.build("room_added", room=room))
+    for m in db.get_room_members(room["id"]):
+        if m["username"].lower() != user["username"].lower():
+            hub.send_to(m["username"], protocol.build("member_joined", room_id=room["id"], room=room["name"], username=user["username"], display_name=user["display_name"]))
+    return {"kind": "room", "room": room}
+
+
+@app.get("/invite/{token}")
+async def invite_landing_page(token: str) -> FileResponse:
+    """Serve the SPA so opening /invite/<token> shows the confirmation card."""
+    return FileResponse("static/index.html")
+
+
+@app.get("/api/rooms")
+async def api_get_my_rooms(request: Request) -> dict:
+    user = _require_user(request)
+    return {"rooms": db.get_user_rooms(user["id"])}
+
+
+@app.get("/api/rooms/explore")
+async def api_explore_public_rooms(request: Request) -> dict:
+    _require_user(request)
+    return {"rooms": db.get_public_rooms()}
+
+
+@app.post("/api/rooms")
+async def api_create_room(body: CreateRoomBody, request: Request) -> dict:
+    user = _require_user(request)
+    name = body.name.strip()
+    if len(name) < 2 or len(name) > 40:
+        raise HTTPException(status_code=400, detail="Group name must be 2 to 40 characters")
+    room = db.create_room(name, user["id"], visibility=body.visibility, description=body.description.strip())
+    if room is None:
+        raise HTTPException(status_code=409, detail="A group with that name already exists")
+    hub.send_to(user["username"], protocol.build("room_added", room=room))
+    return {"room": room}
+
+
+@app.post("/api/rooms/{room_id}/join")
+async def api_join_public_room(room_id: int, request: Request) -> dict:
+    user = _require_user(request)
+    room = db.get_room_by_id(room_id)
+    if room is None or room["visibility"] != "public":
+        raise HTTPException(status_code=403, detail="Only public groups can be joined without an invite")
+    db.add_room_member(room_id, user["id"], role="member")
+    hub.send_to(user["username"], protocol.build("room_added", room=room))
+    for m in db.get_room_members(room_id):
+        if m["username"].lower() != user["username"].lower():
+            hub.send_to(m["username"], protocol.build("member_joined", room_id=room_id, room=room["name"], username=user["username"], display_name=user["display_name"]))
+    return {"ok": True, "room": room}
+
+
+@app.get("/api/rooms/{room_id}/members")
+async def api_get_room_members(room_id: int, request: Request) -> dict:
+    user = _require_user(request)
+    if db.get_room_member_role(room_id, user["id"]) is None:
+        raise HTTPException(status_code=403, detail="Members only")
+    return {"members": db.get_room_members(room_id)}
+
+
+@app.get("/api/rooms/{room_id}/messages")
+async def api_get_room_messages(room_id: int, request: Request) -> dict:
+    user = _require_user(request)
+    room = db.get_room_by_id(room_id)
+    if room is None or db.get_room_member_role(room_id, user["id"]) is None:
+        raise HTTPException(status_code=403, detail="Members only")
+    return {"messages": db.get_recent_messages(room["name"], 50)}
+
+
+@app.get("/api/dm/{username}/messages")
+async def api_get_dm_messages(username: str, request: Request) -> dict:
+    user = _require_user(request)
+    target = db.get_user_by_username(username.strip())
+    if target is None or not db.are_contacts(user["id"], target["id"]):
+        raise HTTPException(status_code=403, detail="Contacts only")
+    key = db.dm_room_key(user["username"], target["username"])
+    return {"messages": db.get_recent_messages(key, 50)}
+
+
+@app.post("/api/rooms/{room_id}/invites")
+async def api_create_room_invite(room_id: int, request: Request) -> dict:
+    user = _require_user(request)
+    role = db.get_room_member_role(room_id, user["id"])
+    if role not in ("owner", "admin"):
+        raise HTTPException(status_code=403, detail="Only group owner or admin can create invites")
+    raw_token = secrets.token_urlsafe(24)
+    expires_at = time.time() + 24 * 60 * 60
+    db.create_invite(auth.hash_token(raw_token), "room", room_id, user["id"], expires_at, max_uses=20)
+    return {"token": raw_token, "link": f"/invite/{raw_token}", "expires_at": expires_at}
+
+
+@app.delete("/api/rooms/{room_id}/invites/{token}")
+async def api_revoke_room_invite(room_id: int, token: str, request: Request) -> dict:
+    user = _require_user(request)
+    role = db.get_room_member_role(room_id, user["id"])
+    if role not in ("owner", "admin"):
+        raise HTTPException(status_code=403, detail="Only group owner or admin can revoke invites")
+    revoked = db.revoke_invite_by_hash(auth.hash_token(token), user["id"])
+    if not revoked:
+        raise HTTPException(status_code=404, detail="Invite not found")
+    return {"ok": True}
+
+
+@app.post("/api/rooms/{room_id}/leave")
+async def api_leave_room(room_id: int, request: Request) -> dict:
+    user = _require_user(request)
+    room = db.get_room_by_id(room_id)
+    if room is None or db.get_room_member_role(room_id, user["id"]) is None:
+        raise HTTPException(status_code=404, detail="Not a member")
+    outcome = db.remove_room_member(room_id, user["id"])
+    hub.send_to(user["username"], protocol.build("room_removed", room_id=room_id, room=room["name"]))
+    if outcome == "left":
+        for m in db.get_room_members(room_id):
+            hub.send_to(m["username"], protocol.build("member_left", room_id=room_id, room=room["name"], username=user["username"]))
+    return {"ok": True, "outcome": outcome}
+
+
+@app.post("/api/rooms/{room_id}/members/{username}/remove")
+async def api_remove_room_member(room_id: int, username: str, request: Request) -> dict:
+    user = _require_user(request)
+    role = db.get_room_member_role(room_id, user["id"])
+    if role not in ("owner", "admin"):
+        raise HTTPException(status_code=403, detail="Only group owner or admin can remove members")
+    target = db.get_user_by_username(username.strip())
+    if target is None or db.get_room_member_role(room_id, target["id"]) is None:
+        raise HTTPException(status_code=404, detail="Member not found")
+    if target["id"] == user["id"]:
+        raise HTTPException(status_code=400, detail="Use leave to exit the group")
+    room = db.get_room_by_id(room_id)
+    db.remove_room_member(room_id, target["id"])
+    hub.send_to(target["username"], protocol.build("room_removed", room_id=room_id, room=room["name"]))
+    for m in db.get_room_members(room_id):
+        hub.send_to(m["username"], protocol.build("member_left", room_id=room_id, room=room["name"], username=target["username"]))
+    return {"ok": True}
 
 
 @app.get("/api/status")
 async def api_status() -> dict:
-    """Public status endpoint for the Join screen's live connection count."""
-    return {
-        "online": True,
-        "tcp_port": TCP_PORT,
-        "connected": len(hub.connections),
-    }
+    """Public health check without leaking user counts or identities."""
+    return {"online": True}
 
 
 @app.get("/api/stats")

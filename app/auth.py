@@ -180,3 +180,22 @@ def get_user_from_token(token: str | None) -> dict | None:
     if not token:
         return None
     return db.get_session_user(hash_token(token))
+
+
+_ACTION_WINDOW_SEC = 60.0
+_MAX_ACTIONS_PER_MIN = 10
+_action_lock = threading.Lock()
+_action_history: dict[tuple[int, str], deque[float]] = {}
+
+
+def check_user_action_rate(user_id: int, bucket: str) -> None:
+    """Enforce max 10 requests per minute per user for lookup and invite redemption."""
+    key = (user_id, bucket)
+    now = time.monotonic()
+    with _action_lock:
+        q = _action_history.setdefault(key, deque())
+        while q and now - q[0] > _ACTION_WINDOW_SEC:
+            q.popleft()
+        if len(q) >= _MAX_ACTIONS_PER_MIN:
+            raise AuthError("Too many requests. Please wait a minute.", status_code=429)
+        q.append(now)
