@@ -1,12 +1,13 @@
 """Shared thread-safe ChatHub managing TCP and WebSocket connections."""
 
+import secrets
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from app import config, crypto, db, netstats, protocol
+from app import auth, config, crypto, db, netstats, protocol
 from app.filetransfer import file_manager
 from app.ratelimit import check_message_length, rate_limiter
 
@@ -416,6 +417,151 @@ class ChatHub:
                 conn.send(protocol.build("error", text=err, message=err))
                 return
             self.send_private_message(conn, msg_parts[0], msg_parts[1])
+            return
+
+        if cmd == "/contacts":
+            contacts = db.get_contacts(conn.user_id)
+            lines = [f"{c['username']} ({'online' if self.nickname_taken(c['username']) else 'offline'})" for c in contacts]
+            conn.send(protocol.build("system", text="Contacts: " + (", ".join(lines) if lines else "none")))
+            return
+
+        if cmd == "/add":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /add <username>"))
+                return
+            target = db.get_user_by_username(arg)
+            if target is None or target["id"] == conn.user_id or db.is_blocked_either(conn.user_id, target["id"]) or target.get("find_mode") != "anyone_with_username":
+                conn.send(protocol.build("error", text="No user found"))
+                return
+            outcome, req_data = db.create_contact_request(conn.user_id, target["id"])
+            if outcome == "auto_accepted":
+                conn.send(protocol.build("contact_added", username=target["username"], display_name=target["display_name"], online=self.nickname_taken(target["username"])))
+                self.send_to(target["username"], protocol.build("contact_added", username=conn.nickname, display_name=conn.display_name, online=True))
+            elif outcome == "created":
+                self.send_to(target["username"], protocol.build("contact_request", id=req_data["id"], username=conn.nickname, display_name=conn.display_name))
+                conn.send(protocol.build("system", text=f"Contact request sent to {target['username']}."))
+            else:
+                conn.send(protocol.build("system", text=f"Status: {outcome}"))
+            return
+
+        if cmd == "/requests":
+            reqs = db.get_requests_for_user(conn.user_id)
+            inc = ", ".join(r["username"] for r in reqs["incoming"]) or "none"
+            out = ", ".join(r["username"] for r in reqs["outgoing"]) or "none"
+            conn.send(protocol.build("system", text=f"Incoming: {inc} | Outgoing: {out}"))
+            return
+
+        if cmd in ("/accept", "/decline"):
+            if not arg:
+                conn.send(protocol.build("error", text=f"Usage: {cmd} <username>"))
+                return
+            reqs = db.get_requests_for_user(conn.user_id)
+            match = next((r for r in reqs["incoming"] if r["username"].lower() == arg.lower()), None)
+            if match is None:
+                conn.send(protocol.build("error", text=f"No pending request from '{arg}'."))
+                return
+            action = "accept" if cmd == "/accept" else "decline"
+            resolved = db.resolve_contact_request(match["id"], conn.user_id, action)
+            if resolved and action == "accept":
+                conn.send(protocol.build("contact_added", username=match["username"], display_name=match["display_name"], online=self.nickname_taken(match["username"])))
+                self.send_to(match["username"], protocol.build("contact_added", username=conn.nickname, display_name=conn.display_name, online=True))
+            else:
+                conn.send(protocol.build("system", text=f"Request from {arg} declined."))
+            return
+
+        if cmd == "/rooms":
+            rooms = db.get_user_rooms(conn.user_id)
+            names = [f"#{r['name']} ({r['visibility']}, {r['member_count']})" for r in rooms]
+            conn.send(protocol.build("system", text="Your groups: " + (", ".join(names) if names else "none")))
+            return
+
+        if cmd == "/create":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /create <roomname>"))
+                return
+            room = db.create_room(arg, conn.user_id, visibility="private")
+            if room is None:
+                conn.send(protocol.build("error", text="A group with that name already exists."))
+                return
+            with self._lock:
+                conn.room = room["name"]
+            conn.send(protocol.build("room_added", room=room))
+            conn.send(protocol.build("system", text=f"Created and opened private group #{room['name']}."))
+            return
+
+        if cmd == "/invite":
+            raw_token = secrets.token_urlsafe(24)
+            expires_at = time.time() + 24 * 60 * 60
+            if arg:
+                room = db.get_room_by_name(arg)
+                if room is None or db.get_room_member_role(room["id"], conn.user_id) not in ("owner", "admin"):
+                    conn.send(protocol.build("error", text="Only group owner/admin can invite."))
+                    return
+                db.create_invite(auth.hash_token(raw_token), "room", room["id"], conn.user_id, expires_at, max_uses=20)
+                conn.send(protocol.build("system", text=f"Group invite for #{room['name']}: /invite/{raw_token} (code: {raw_token})"))
+            else:
+                db.revoke_user_invites("user", conn.user_id, conn.user_id)
+                db.create_invite(auth.hash_token(raw_token), "user", conn.user_id, conn.user_id, expires_at, max_uses=20)
+                conn.send(protocol.build("system", text=f"Contact invite: /invite/{raw_token} (code: {raw_token})"))
+            return
+
+        if cmd == "/accept-invite":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /accept-invite <token>"))
+                return
+            tok = arg.split("/invite/", 1)[1].strip("/ ") if "/invite/" in arg else arg.strip("/ ")
+            thash = auth.hash_token(tok)
+            inv = db.get_invite_by_hash(thash)
+            if inv is None or inv["revoked"] or inv["expires_at"] <= time.time() or inv["uses"] >= inv["max_uses"]:
+                conn.send(protocol.build("error", text="Invite is invalid, expired, or used up."))
+                return
+            if inv["kind"] == "user":
+                target = db.get_user_by_id(inv["target_id"])
+                if target is None or target["id"] == conn.user_id or db.is_blocked_either(conn.user_id, target["id"]):
+                    conn.send(protocol.build("error", text="Cannot redeem this invite."))
+                    return
+                db.add_contact_pair(conn.user_id, target["id"])
+                db.increment_invite_use(thash)
+                conn.send(protocol.build("contact_added", username=target["username"], display_name=target["display_name"], online=self.nickname_taken(target["username"])))
+                self.send_to(target["username"], protocol.build("contact_added", username=conn.nickname, display_name=conn.display_name, online=True))
+            else:
+                room = db.get_room_by_id(inv["target_id"])
+                if room is None:
+                    conn.send(protocol.build("error", text="Group no longer exists."))
+                    return
+                db.add_room_member(room["id"], conn.user_id, role="member")
+                db.increment_invite_use(thash)
+                with self._lock:
+                    conn.room = room["name"]
+                conn.send(protocol.build("room_added", room=room))
+                conn.send(protocol.build("system", text=f"Joined group #{room['name']}."))
+            return
+
+        if cmd == "/room":
+            rparts = arg.split(maxsplit=1)
+            if len(rparts) < 2:
+                conn.send(protocol.build("error", text="Usage: /room <roomname> <text>"))
+                return
+            room = db.get_room_by_name(rparts[0])
+            if room is None or db.get_room_member_role(room["id"], conn.user_id) is None:
+                conn.send(protocol.build("error", text="You are not a member of that group."))
+                return
+            ts = time.time()
+            db.save_message(room["name"], conn.nickname, rparts[1], ts)
+            self.send_to_room_members(room["id"], room["name"], rparts[1], sender=conn.nickname, kind=conn.kind, room_id=room["id"], ts=ts)
+            return
+
+        if cmd == "/open":
+            if not arg:
+                conn.send(protocol.build("error", text="Usage: /open <roomname>"))
+                return
+            room = db.get_room_by_name(arg)
+            if room is None or db.get_room_member_role(room["id"], conn.user_id) is None:
+                conn.send(protocol.build("error", text="You are not a member of that group."))
+                return
+            with self._lock:
+                conn.room = room["name"]
+            conn.send(protocol.build("system", text=f"Active group set to #{room['name']}."))
             return
 
         if cmd == "/announce":

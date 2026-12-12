@@ -40,10 +40,19 @@ def _format_message(msg: dict) -> str:
     if msg_type == "pm":
         return f"[PM] {sender} -> {msg.get('to', '')}: {text}"
     if msg_type == "announce":
-        return f"[ANNOUNCE] {sender}: {text}"
+        return f"[ANNOUNCE #{room}] {sender}: {text}"
     if msg_type == "file":
         return f"[FILE] {sender} uploaded {msg.get('filename')} ({msg.get('size')} bytes, sha256={str(msg.get('sha256', ''))[:12]}...)"
-    if msg_type in ("join", "leave", "hello"):
+    if msg_type == "presence":
+        return f"* {msg.get('username')} is {'online' if msg.get('online') else 'offline'}"
+    if msg_type == "contact_request":
+        return f"* Contact request from {msg.get('username')} (use /accept {msg.get('username')} or /decline {msg.get('username')})"
+    if msg_type == "contact_added":
+        return f"* Added contact: {msg.get('username')}"
+    if msg_type == "room_added":
+        r = msg.get("room") or {}
+        return f"* Joined group #{r.get('name', '')}"
+    if msg_type in ("join", "leave", "hello", "system"):
         return f"* {text}"
     if msg_type == "error":
         return f"[ERROR] {msg.get('text') or msg.get('message') or 'Unknown error'}"
@@ -224,9 +233,11 @@ def receive(
                             state.aes_key = aes_key
                             state.encryption_enabled = True
                         client.sendall(protocol.build("key", enc_key=enc_key))
-                    for h in msg.get("history", []):
-                        print(f"[history] {h.get('sender', '')}: {h.get('text', '')}")
                     print(_format_message(msg))
+                    contacts = [c["username"] for c in msg.get("contacts", [])]
+                    rooms = [f"#{r['name']}" for r in msg.get("rooms", [])]
+                    print(f"* Contacts: {', '.join(contacts) if contacts else 'none'} | Groups: {', '.join(rooms) if rooms else 'none'}")
+                    print("* Commands: /contacts, /add <user>, /requests, /accept <user>, /rooms, /create <room>, /invite [room], /accept-invite <tok>, /msg <user> <text>, /room <room> <text>, /open <room>")
                     ready_event.set()
                 elif mtype == "key_ack":
                     with state.lock:
