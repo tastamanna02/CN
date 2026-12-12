@@ -1,12 +1,12 @@
 (() => {
-  const AVATAR_PALETTE = [
-    "#0D9488", "#2563EB", "#7C3AED", "#DB2777",
-    "#D97706", "#059669", "#4F46E5", "#E11D48",
-  ];
+  const LIGHT_AVATAR_COLORS = ["#0F766E", "#6D28D9", "#B45309", "#1D4ED8", "#BE185D"];
+  const DARK_SENDER_COLORS = ["#2DD4BF", "#A78BFA", "#FBBF24", "#60A5FA", "#F472B6"];
 
-  // Auth & Shell DOM
+  // DOM References
   const authScreen = document.getElementById("auth-screen");
   const chatScreen = document.getElementById("chat-screen");
+  const authDot = document.getElementById("auth-dot");
+  const authStatusLine = document.getElementById("auth-status-line");
   const tabLogin = document.getElementById("tab-login");
   const tabRegister = document.getElementById("tab-register");
   const loginForm = document.getElementById("login-form");
@@ -24,43 +24,42 @@
   const regError = document.getElementById("reg-error");
   const regBtn = document.getElementById("reg-btn");
 
-  const joinStatusLine = document.getElementById("join-status-line");
-  const joinDot = document.getElementById("join-dot");
   const offlineBanner = document.getElementById("offline-banner");
   const offlineText = document.getElementById("offline-text");
   const appShell = document.getElementById("app-shell");
 
-  // Left Pane
-  const meAvatar = document.getElementById("me-avatar");
-  const meName = document.getElementById("me-name");
-  const meDot = document.getElementById("me-dot");
-  const meStatusText = document.getElementById("me-status-text");
-  const newChatBtn = document.getElementById("new-chat-btn");
-  const newChatMenu = document.getElementById("new-chat-menu");
-  const leftMenuBtn = document.getElementById("left-menu-btn");
-  const leftMenu = document.getElementById("left-menu");
-  const menuNetworkBtn = document.getElementById("menu-network-btn");
-  const menuSettingsBtn = document.getElementById("menu-settings-btn");
-  const menuAdminLink = document.getElementById("menu-admin-link");
-  const menuThemeBtn = document.getElementById("menu-theme-btn");
-  const menuLogoutBtn = document.getElementById("menu-logout-btn");
-  const chatSearchInput = document.getElementById("chat-search-input");
-  const onlineStrip = document.getElementById("online-strip");
-  const chatListEl = document.getElementById("chat-list");
+  // Rail & List Pane
+  const railChats = document.getElementById("rail-chats");
+  const railContacts = document.getElementById("rail-contacts");
+  const railNetwork = document.getElementById("rail-network");
+  const railSettings = document.getElementById("rail-settings");
+  const railChatsDot = document.getElementById("rail-chats-dot");
+  const railContactsDot = document.getElementById("rail-contacts-dot");
 
-  // Right Pane
+  const listTitle = document.getElementById("list-title");
+  const plusBtn = document.getElementById("plus-btn");
+  const plusMenu = document.getElementById("plus-menu");
+  const chatSearchInput = document.getElementById("chat-search-input");
+  const chatListEl = document.getElementById("chat-list");
+  const meFooterBtn = document.getElementById("me-footer-btn");
+  const meAvatar = document.getElementById("me-avatar");
+  const meDisplay = document.getElementById("me-display");
+  const meUsername = document.getElementById("me-username");
+
+  // Conversation Pane
+  const convHeader = document.getElementById("conv-header");
   const mobileBackBtn = document.getElementById("mobile-back-btn");
-  const convHeaderClick = document.getElementById("conv-header-click");
+  const convInfoBtn = document.getElementById("conv-info-btn");
   const convAvatar = document.getElementById("conv-avatar");
   const convTitle = document.getElementById("conv-title");
   const convSubtitle = document.getElementById("conv-subtitle");
-  const convInfoBtn = document.getElementById("conv-info-btn");
   const networkBtn = document.getElementById("network-btn");
-  const emptyWelcome = document.getElementById("empty-welcome");
+
+  const emptyState = document.getElementById("empty-state");
   const welcomeHeading = document.getElementById("welcome-heading");
   const messagesArea = document.getElementById("messages-area");
   const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
-  const composerArea = document.querySelector(".composer-area");
+  const composerBar = document.getElementById("composer-bar");
   const cmdPopup = document.getElementById("cmd-popup");
   const composerForm = document.getElementById("composer-form");
   const msgInput = document.getElementById("msg-input");
@@ -83,23 +82,20 @@
   const eventsList = document.getElementById("events-list");
   const protoList = document.getElementById("proto-list");
 
-  // Modals
+  // Dialogs
   const addContactModal = document.getElementById("add-contact-modal");
   const lookupForm = document.getElementById("lookup-form");
   const lookupUsername = document.getElementById("lookup-username");
   const lookupResult = document.getElementById("lookup-result");
 
-  const requestsModal = document.getElementById("requests-modal");
-  const incomingRequestsList = document.getElementById("incoming-requests-list");
-  const outgoingRequestsList = document.getElementById("outgoing-requests-list");
-
   const inviteModal = document.getElementById("invite-modal");
-  const inviteModalTitle = document.getElementById("invite-modal-title");
+  const inviteTitle = document.getElementById("invite-title");
   const qrContainer = document.getElementById("qr-container");
   const inviteLinkInput = document.getElementById("invite-link-input");
   const inviteCopyBtn = document.getElementById("invite-copy-btn");
-  const inviteExpiry = document.getElementById("invite-expiry");
+  const inviteMeta = document.getElementById("invite-meta");
   const inviteResetBtn = document.getElementById("invite-reset-btn");
+  const inviteScanOtherBtn = document.getElementById("invite-scan-other-btn");
 
   const scanModal = document.getElementById("scan-modal");
   const scanVideo = document.getElementById("scan-video");
@@ -113,11 +109,12 @@
   const createGroupForm = document.getElementById("create-group-form");
   const groupNameInput = document.getElementById("group-name-input");
   const groupDescInput = document.getElementById("group-desc-input");
-  const groupVisSelect = document.getElementById("group-vis-select");
+  const visPrivateBtn = document.getElementById("vis-private-btn");
+  const visPublicBtn = document.getElementById("vis-public-btn");
   const createGroupError = document.getElementById("create-group-error");
 
-  const exploreModal = document.getElementById("explore-modal");
-  const exploreList = document.getElementById("explore-list");
+  const requestsModal = document.getElementById("requests-modal");
+  const requestsBody = document.getElementById("requests-body");
 
   const infoModal = document.getElementById("info-modal");
   const infoTitle = document.getElementById("info-title");
@@ -128,7 +125,13 @@
   const settingsForm = document.getElementById("settings-form");
   const settingsDisplay = document.getElementById("settings-display");
   const settingsFindMode = document.getElementById("settings-find-mode");
+  const settingsTheme = document.getElementById("settings-theme");
   const blockedList = document.getElementById("blocked-list");
+  const settingsAdminLink = document.getElementById("settings-admin-link");
+  const settingsLogoutBtn = document.getElementById("settings-logout-btn");
+
+  const exploreModal = document.getElementById("explore-modal");
+  const exploreList = document.getElementById("explore-list");
 
   const redeemModal = document.getElementById("redeem-modal");
   const redeemTitle = document.getElementById("redeem-title");
@@ -148,7 +151,9 @@
   let myDisplayName = "";
   let myFindMode = "anyone_with_username";
   let isAdmin = false;
+  let railMode = "chats"; // "chats" | "contacts"
   let activeChat = null; // null | { kind: "room"|"dm", id: string, roomId?: number }
+  let groupVisibility = "private";
   let manualDisconnect = false;
   let reconnectAttempts = 0;
   let reconnectTimer = null;
@@ -159,16 +164,18 @@
   let cameraStream = null;
   let scanTimer = null;
   let pendingInviteToken = null;
+  let openDialogEl = null;
+  let lastOpenerEl = null;
 
-  const contactsMap = new Map(); // username.lower() -> { username, display_name, online }
-  const roomsMap = new Map(); // room.name.lower() -> { id, name, visibility, description, my_role, member_count }
+  const contactsMap = new Map();
+  const roomsMap = new Map();
+  const roomMembersCache = new Map();
   const requestsState = { incoming: [], outgoing: [] };
   const displayNames = new Map();
-  const chatStore = new Map(); // key ("room:<name>" | "dm:<username>") -> { kind, id, roomId?, messages:[], historyLoaded:false, unread:0, preview:"", lastTs:0 }
+  const chatStore = new Map();
   const typingTimers = new Map();
   const recentRawFrames = [];
 
-  // Capture /invite/<token> from URL if present
   if (window.location.pathname.startsWith("/invite/")) {
     const tok = window.location.pathname.slice("/invite/".length).trim();
     if (tok) {
@@ -183,6 +190,18 @@
   }
 
   // --- Theme ---
+  function isDarkResolved() {
+    if (themeMode === "dark") return true;
+    if (themeMode === "light") return false;
+    return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  }
+
+  function applyTheme() {
+    document.documentElement.setAttribute("data-theme", isDarkResolved() ? "dark" : "light");
+    settingsTheme.value = themeMode;
+    if (activeChat) renderActiveMessages();
+  }
+
   function loadThemePreference() {
     try {
       const saved = localStorage.getItem("netchat_theme");
@@ -191,38 +210,98 @@
     applyTheme();
   }
 
-  function applyTheme() {
-    let resolved = themeMode;
-    if (themeMode === "system") {
-      resolved = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-    }
-    document.documentElement.setAttribute("data-theme", resolved);
-    menuThemeBtn.textContent = `Theme: ${themeMode.charAt(0).toUpperCase() + themeMode.slice(1)}`;
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (themeMode === "system") applyTheme();
+    });
   }
 
-  function cycleTheme() {
-    const order = ["system", "dark", "light"];
-    themeMode = order[(order.indexOf(themeMode) + 1) % order.length];
-    try { localStorage.setItem("netchat_theme", themeMode); } catch {}
-    applyTheme();
+  // --- Accessible Dialog Focus Trap & Return ---
+  function getFocusable(container) {
+    return Array.from(
+      container.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter((el) => !el.hidden && el.offsetParent !== null);
   }
+
+  function openDialog(modalEl, focusTarget = null) {
+    if (openDialogEl && openDialogEl !== modalEl) closeDialog(openDialogEl, false);
+    lastOpenerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openDialogEl = modalEl;
+    modalEl.hidden = false;
+    const target = focusTarget || getFocusable(modalEl)[0];
+    if (target) setTimeout(() => target.focus(), 10);
+  }
+
+  function closeDialog(modalEl, restoreFocus = true) {
+    if (!modalEl) return;
+    if (modalEl === scanModal) stopCamera();
+    modalEl.hidden = true;
+    if (openDialogEl === modalEl) openDialogEl = null;
+    if (restoreFocus && lastOpenerEl && document.contains(lastOpenerEl)) {
+      lastOpenerEl.focus();
+      lastOpenerEl = null;
+    }
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Tab" && openDialogEl && !openDialogEl.hidden) {
+      const items = getFocusable(openDialogEl);
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    } else if (e.key === "Escape") {
+      if (openDialogEl) {
+        closeDialog(openDialogEl);
+      } else if (!networkDrawer.hidden) {
+        closeNetworkDrawer();
+      } else {
+        plusMenu.hidden = true;
+      }
+    }
+  });
 
   // --- Helpers ---
-  function hashColor(name) {
+  function hashIdx(str) {
     let h = 0;
-    const s = String(name || "");
+    const s = String(str || "");
     for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-    return AVATAR_PALETTE[Math.abs(h) % AVATAR_PALETTE.length];
+    return Math.abs(h) % LIGHT_AVATAR_COLORS.length;
+  }
+
+  function avatarColor(name) {
+    return LIGHT_AVATAR_COLORS[hashIdx(name)];
+  }
+
+  function senderNameColor(name) {
+    return isDarkResolved() ? DARK_SENDER_COLORS[hashIdx(name)] : LIGHT_AVATAR_COLORS[hashIdx(name)];
   }
 
   function styleAvatar(el, label, isRoom = false) {
-    el.textContent = isRoom ? "#" : (String(label || "?").charAt(0).toUpperCase() || "?");
-    el.style.backgroundColor = isRoom ? "#0F766E" : hashColor(label);
+    const ch = String(label || "?").trim().charAt(0).toUpperCase() || "?";
+    el.textContent = ch;
+    el.style.backgroundColor = avatarColor(isRoom ? `room:${label}` : label);
   }
 
   function formatTime(tsSeconds) {
     const d = tsSeconds ? new Date(tsSeconds * 1000) : new Date();
     return d.toTimeString().slice(0, 5);
+  }
+
+  function formatDateLabel(tsSeconds) {
+    const d = tsSeconds ? new Date(tsSeconds * 1000) : new Date();
+    const today = new Date();
+    const yest = new Date(today);
+    yest.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return "Today";
+    if (d.toDateString() === yest.toDateString()) return "Yesterday";
+    return d.toLocaleDateString();
   }
 
   function formatLogTime(tsSeconds) {
@@ -242,16 +321,7 @@
   function ensureChat(kind, id, roomId = null) {
     const key = chatKey(kind, id);
     if (!chatStore.has(key)) {
-      chatStore.set(key, {
-        kind,
-        id,
-        roomId,
-        messages: [],
-        historyLoaded: false,
-        unread: 0,
-        preview: "",
-        lastTs: 0,
-      });
+      chatStore.set(key, { kind, id, roomId, messages: [], historyLoaded: false, unread: 0, preview: "", lastTs: 0 });
     } else if (roomId && !chatStore.get(key).roomId) {
       chatStore.get(key).roomId = roomId;
     }
@@ -286,16 +356,16 @@
     return data;
   }
 
-  // --- Auth & Status ---
-  async function refreshJoinStatus() {
+  // --- Auth Screen ---
+  async function refreshAuthStatus() {
     try {
       const resp = await fetch("/api/status");
       if (!resp.ok) throw new Error("unreachable");
-      joinDot.className = "status-dot";
-      joinStatusLine.textContent = "Server online \u00B7 Private end-to-end contact routing";
+      authDot.className = "status-dot";
+      authStatusLine.textContent = "Server online";
     } catch {
-      joinDot.className = "status-dot offline";
-      joinStatusLine.textContent = "Server unreachable. Retrying...";
+      authDot.className = "status-dot offline";
+      authStatusLine.textContent = "Can't reach the server. Retrying...";
     }
   }
 
@@ -311,91 +381,49 @@
     regError.hidden = true;
   }
 
-  function togglePasswordVisibility(inputEl, btnEl) {
+  function togglePw(inputEl, btnEl) {
     const show = inputEl.type === "password";
     inputEl.type = show ? "text" : "password";
     btnEl.textContent = show ? "Hide" : "Show";
   }
 
-  function setConnStatus(state, label) {
-    if (state === "connected") {
-      meDot.className = "status-dot";
-      meStatusText.textContent = "online";
-      offlineBanner.hidden = true;
-    } else {
-      meDot.className = state === "reconnecting" ? "status-dot reconnecting" : "status-dot offline";
-      meStatusText.textContent = state;
-      offlineText.textContent = label || "You are offline. Reconnecting...";
-      offlineBanner.hidden = false;
-    }
+  // --- Rail & List Rendering ---
+  function setRailMode(mode) {
+    railMode = mode;
+    railChats.classList.toggle("active", mode === "chats");
+    railContacts.classList.toggle("active", mode === "contacts");
+    listTitle.textContent = mode === "chats" ? "Chats" : "Contacts";
+    renderListPane();
   }
 
-  // --- Rendering Left Pane & Empty State ---
-  function renderOnlineStrip() {
-    onlineStrip.textContent = "";
-    const onlineContacts = Array.from(contactsMap.values()).filter((c) => c.online);
-    if (onlineContacts.length === 0) {
-      const hint = document.createElement("span");
-      hint.className = "field-hint";
-      hint.textContent = "No contacts online";
-      onlineStrip.appendChild(hint);
-      return;
+  function updateRailDots() {
+    let anyUnread = false;
+    for (const c of chatStore.values()) {
+      if (c.unread > 0) { anyUnread = true; break; }
     }
-    for (const c of onlineContacts) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "strip-user";
-      btn.title = `Message ${c.display_name || c.username}`;
-      const av = document.createElement("div");
-      av.className = "avatar sm";
-      styleAvatar(av, c.display_name || c.username, false);
-      const dot = document.createElement("span");
-      dot.className = "avatar-dot";
-      av.appendChild(dot);
-      const nm = document.createElement("span");
-      nm.className = "strip-name";
-      nm.textContent = c.display_name || c.username;
-      btn.appendChild(av);
-      btn.appendChild(nm);
-      btn.addEventListener("click", () => selectChat("dm", c.username));
-      onlineStrip.appendChild(btn);
-    }
+    railChatsDot.hidden = !anyUnread;
+    railContactsDot.hidden = requestsState.incoming.length === 0;
   }
 
-  function renderChatList() {
+  function renderListPane() {
     const query = chatSearchInput.value.trim().toLowerCase();
     chatListEl.textContent = "";
 
     const totalReqs = requestsState.incoming.length + requestsState.outgoing.length;
     if (totalReqs > 0) {
-      const reqRow = document.createElement("div");
-      reqRow.className = "chat-row";
-      reqRow.tabIndex = 0;
-      const av = document.createElement("div");
-      av.className = "avatar";
-      av.style.backgroundColor = "#D97706";
-      av.textContent = "!";
-      const main = document.createElement("div");
-      main.className = "chat-row-main";
-      const top = document.createElement("div");
-      top.className = "chat-row-top";
-      const nm = document.createElement("span");
-      nm.className = "chat-row-name";
-      nm.textContent = "Contact requests";
-      top.appendChild(nm);
+      const reqBtn = document.createElement("button");
+      reqBtn.type = "button";
+      reqBtn.className = "requests-row";
+      const left = document.createElement("span");
+      left.className = "requests-row-left";
+      left.textContent = "Contact requests";
       const badge = document.createElement("span");
-      badge.className = "unread-badge";
+      badge.className = "req-count-badge";
       badge.textContent = String(totalReqs);
-      top.appendChild(badge);
-      const prev = document.createElement("span");
-      prev.className = "chat-row-preview";
-      prev.textContent = `${requestsState.incoming.length} incoming \u00B7 ${requestsState.outgoing.length} outgoing`;
-      main.appendChild(top);
-      main.appendChild(prev);
-      reqRow.appendChild(av);
-      reqRow.appendChild(main);
-      reqRow.addEventListener("click", openRequestsModal);
-      chatListEl.appendChild(reqRow);
+      reqBtn.appendChild(left);
+      reqBtn.appendChild(badge);
+      reqBtn.addEventListener("click", openRequestsModal);
+      chatListEl.appendChild(reqBtn);
     }
 
     for (const c of contactsMap.values()) ensureChat("dm", c.username);
@@ -403,7 +431,7 @@
 
     const items = Array.from(chatStore.values()).filter((c) => {
       if (c.kind === "dm" && !contactsMap.has(c.id.toLowerCase())) return false;
-      if (c.kind === "room" && !roomsMap.has(c.id.toLowerCase())) return false;
+      if (c.kind === "room" && (railMode === "contacts" || !roomsMap.has(c.id.toLowerCase()))) return false;
       if (!query) return true;
       const label = c.kind === "dm" ? (displayNames.get(c.id) || c.id) : c.id;
       return label.toLowerCase().includes(query) || c.id.toLowerCase().includes(query);
@@ -412,25 +440,34 @@
     items.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0) || a.id.localeCompare(b.id));
 
     if (items.length === 0 && totalReqs === 0) {
-      const empty = document.createElement("p");
-      empty.className = "field-hint";
-      empty.style.padding = "16px";
-      empty.textContent = query ? "No matching chats." : "No contacts or groups yet.";
-      chatListEl.appendChild(empty);
+      const p = document.createElement("p");
+      p.className = "list-empty-msg";
+      p.textContent = query ? "No matching chats." : "No chats yet. Start with the cards on the right.";
+      chatListEl.appendChild(p);
+      updateRailDots();
       return;
     }
 
     for (const item of items) {
       const isSelected = activeChat && activeChat.kind === item.kind && activeChat.id.toLowerCase() === item.id.toLowerCase();
-      const row = document.createElement("div");
+      const row = document.createElement("button");
+      row.type = "button";
       row.className = isSelected ? "chat-row active" : "chat-row";
       row.setAttribute("role", "option");
-      row.tabIndex = 0;
+      row.setAttribute("aria-selected", String(Boolean(isSelected)));
 
-      const label = item.kind === "room" ? `#${item.id}` : (displayNames.get(item.id) || item.id);
+      const label = item.kind === "room" ? item.id : (displayNames.get(item.id) || item.id);
       const av = document.createElement("div");
       av.className = "avatar";
       styleAvatar(av, label, item.kind === "room");
+      if (item.kind === "dm") {
+        const cmeta = contactsMap.get(item.id.toLowerCase());
+        if (cmeta && cmeta.online) {
+          const dot = document.createElement("span");
+          dot.className = "avatar-online-dot";
+          av.appendChild(dot);
+        }
+      }
       row.appendChild(av);
 
       const main = document.createElement("div");
@@ -440,10 +477,10 @@
       const nameEl = document.createElement("span");
       nameEl.className = "chat-row-name";
       nameEl.textContent = label;
-      top.appendChild(nameEl);
       const timeEl = document.createElement("span");
       timeEl.className = "chat-row-time";
       timeEl.textContent = item.lastTs ? formatTime(item.lastTs) : "";
+      top.appendChild(nameEl);
       top.appendChild(timeEl);
 
       const bottom = document.createElement("div");
@@ -454,7 +491,7 @@
         prevEl.textContent = item.preview;
       } else if (item.kind === "room") {
         const rmeta = roomsMap.get(item.id.toLowerCase());
-        prevEl.textContent = `${rmeta ? rmeta.member_count : 1} members`;
+        prevEl.textContent = `${rmeta ? rmeta.member_count : 1} members \u00B7 ${rmeta ? rmeta.visibility : "private"}`;
       } else {
         const cmeta = contactsMap.get(item.id.toLowerCase());
         prevEl.textContent = cmeta && cmeta.online ? "online" : "offline";
@@ -462,42 +499,45 @@
       bottom.appendChild(prevEl);
 
       if (item.unread > 0) {
-        const badge = document.createElement("span");
-        badge.className = "unread-badge";
-        badge.textContent = String(item.unread);
-        bottom.appendChild(badge);
+        const pill = document.createElement("span");
+        pill.className = "unread-pill";
+        pill.textContent = String(item.unread);
+        bottom.appendChild(pill);
       }
+
       main.appendChild(top);
       main.appendChild(bottom);
       row.appendChild(main);
 
       row.addEventListener("click", () => selectChat(item.kind, item.id));
       row.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.key === "ArrowDown" && row.nextElementSibling) {
           e.preventDefault();
-          selectChat(item.kind, item.id);
+          row.nextElementSibling.focus();
+        } else if (e.key === "ArrowUp" && row.previousElementSibling) {
+          e.preventDefault();
+          row.previousElementSibling.focus();
         }
       });
       chatListEl.appendChild(row);
     }
+    updateRailDots();
   }
 
+  // --- Conversation Pane ---
   function syncConversationVisibility() {
     if (!activeChat) {
-      emptyWelcome.hidden = false;
+      convHeader.hidden = true;
+      emptyState.hidden = false;
       welcomeHeading.textContent = `Welcome, ${myDisplayName || myNick}`;
       messagesArea.hidden = true;
-      composerArea.hidden = true;
-      convInfoBtn.hidden = true;
-      styleAvatar(convAvatar, myDisplayName || myNick, false);
-      convTitle.textContent = "NetChat";
-      convSubtitle.textContent = "Select or add a chat";
+      composerBar.hidden = true;
       return;
     }
-    emptyWelcome.hidden = true;
+    convHeader.hidden = false;
+    emptyState.hidden = true;
     messagesArea.hidden = false;
-    composerArea.hidden = false;
-    convInfoBtn.hidden = false;
+    composerBar.hidden = false;
     updateConversationHeader();
   }
 
@@ -505,7 +545,7 @@
     if (!activeChat) return;
     if (activeChat.kind === "room") {
       styleAvatar(convAvatar, activeChat.id, true);
-      convTitle.textContent = `#${activeChat.id}`;
+      convTitle.textContent = activeChat.id;
     } else {
       const label = displayNames.get(activeChat.id) || activeChat.id;
       styleAvatar(convAvatar, label, false);
@@ -519,13 +559,23 @@
     const typingUsers = Array.from(typingTimers.keys());
     if (typingUsers.length > 0) {
       convSubtitle.className = "conv-subtitle typing";
-      convSubtitle.textContent = `${displayNames.get(typingUsers[0]) || typingUsers[0]} is typing...`;
+      convSubtitle.textContent = activeChat.kind === "room"
+        ? `${displayNames.get(typingUsers[0]) || typingUsers[0]} is typing...`
+        : "typing...";
       return;
     }
     convSubtitle.className = "conv-subtitle";
     if (activeChat.kind === "room") {
       const rmeta = roomsMap.get(activeChat.id.toLowerCase());
-      convSubtitle.textContent = `${rmeta ? rmeta.member_count : 1} members \u00B7 ${rmeta ? rmeta.visibility : "private"}`;
+      const cached = roomMembersCache.get(activeChat.roomId);
+      if (cached && cached.length > 0) {
+        const names = cached
+          .map((m) => (m.username === myNick ? "you" : (m.display_name || m.username)))
+          .slice(0, 3);
+        convSubtitle.textContent = `${names.join(", ")} \u00B7 ${rmeta ? rmeta.visibility : "private"} group`;
+      } else {
+        convSubtitle.textContent = `${rmeta ? rmeta.member_count : 1} members \u00B7 ${rmeta ? rmeta.visibility : "private"} group`;
+      }
     } else {
       const cmeta = contactsMap.get(activeChat.id.toLowerCase());
       convSubtitle.textContent = cmeta && cmeta.online ? "online" : "offline";
@@ -538,7 +588,16 @@
     chat.unread = 0;
     activeChat = { kind, id: rmeta ? rmeta.name : id, roomId: chat.roomId };
     syncConversationVisibility();
-    renderChatList();
+    renderListPane();
+
+    if (kind === "room" && chat.roomId && !roomMembersCache.has(chat.roomId)) {
+      apiJson(`/api/rooms/${chat.roomId}/members`)
+        .then((d) => {
+          roomMembersCache.set(chat.roomId, d.members || []);
+          updateConversationSubtitle();
+        })
+        .catch(() => {});
+    }
 
     if (!chat.historyLoaded) {
       try {
@@ -554,9 +613,7 @@
           ts: m.ts,
         }));
         chat.historyLoaded = true;
-      } catch {
-        // ignore if unavailable
-      }
+      } catch {}
     }
 
     renderActiveMessages();
@@ -575,20 +632,26 @@
 
     if (chat.messages.length === 0) {
       const empty = document.createElement("div");
-      empty.className = "empty-chat";
+      empty.className = "empty-chat-msg";
       empty.textContent = "No messages yet. Say hi!";
       messagesArea.appendChild(empty);
       scrollBottomBtn.hidden = true;
       return;
     }
 
-    const sep = document.createElement("div");
-    sep.className = "date-sep";
-    sep.textContent = "Today";
-    messagesArea.appendChild(sep);
-
+    let lastDate = null;
     let lastSender = null;
     for (const m of chat.messages) {
+      const dLabel = formatDateLabel(m.ts);
+      if (dLabel !== lastDate) {
+        lastDate = dLabel;
+        lastSender = null;
+        const sep = document.createElement("div");
+        sep.className = "date-sep";
+        sep.textContent = dLabel;
+        messagesArea.appendChild(sep);
+      }
+
       if (m.kind === "system") {
         lastSender = null;
         const pill = document.createElement("div");
@@ -597,38 +660,40 @@
         messagesArea.appendChild(pill);
         continue;
       }
+
       if (m.kind === "announce") {
         lastSender = null;
         const box = document.createElement("div");
         box.className = "announce-pill";
-        const head = document.createElement("div");
-        head.className = "announce-head";
-        head.textContent = `Announcement \u00B7 ${displayNames.get(m.sender) || m.sender}`;
+        const lbl = document.createElement("div");
+        lbl.className = "announce-label";
+        lbl.textContent = `Announcement \u00B7 ${displayNames.get(m.sender) || m.sender}`;
         const body = document.createElement("div");
+        body.setAttribute("dir", "auto");
         appendSafeTextWithLinks(body, m.text);
-        box.appendChild(head);
+        box.appendChild(lbl);
         box.appendChild(body);
         messagesArea.appendChild(box);
         continue;
       }
 
-      const isOwn = m.sender === myNick;
-      const isTight = lastSender === m.sender;
+      const isOut = m.sender === myNick;
+      const isFirstInRun = lastSender !== m.sender;
       lastSender = m.sender;
 
       const group = document.createElement("div");
-      group.className = `bubble-group ${isOwn ? "own" : "other"}${isTight ? " tight" : ""}`;
+      group.className = `bubble-group ${isOut ? "out" : "in"}${isFirstInRun ? " first-run" : " tight"}`;
 
-      if (!isOwn && activeChat.kind === "room" && !isTight) {
+      if (!isOut && activeChat.kind === "room" && isFirstInRun) {
         const senderRow = document.createElement("div");
         senderRow.className = "bubble-sender";
         const nameSpan = document.createElement("span");
-        nameSpan.style.color = hashColor(m.sender);
+        nameSpan.style.color = senderNameColor(m.sender);
         nameSpan.textContent = displayNames.get(m.sender) || m.sender;
         senderRow.appendChild(nameSpan);
         if (m.transport === "TCP") {
           const tcp = document.createElement("span");
-          tcp.className = "tcp-badge";
+          tcp.className = "tcp-tag";
           tcp.textContent = "TCP";
           tcp.title = "Connected from a terminal TCP client";
           senderRow.appendChild(tcp);
@@ -639,6 +704,7 @@
       const bubble = document.createElement("div");
       bubble.className = "bubble";
       const textDiv = document.createElement("div");
+      textDiv.setAttribute("dir", "auto");
       appendSafeTextWithLinks(textDiv, m.text);
       const timeSpan = document.createElement("span");
       timeSpan.className = "bubble-time";
@@ -668,7 +734,7 @@
     if (!isViewing && entry.kind === "msg" && entry.sender !== myNick) {
       chat.unread += 1;
     }
-    renderChatList();
+    renderListPane();
     if (isViewing) {
       renderActiveMessages();
       if (!stick) scrollBottomBtn.hidden = false;
@@ -677,9 +743,7 @@
 
   // --- Composer & Slash Commands ---
   function getAvailableCommands() {
-    const cmds = [
-      { cmd: "/msg", syntax: "/msg <username> <text>", help: "Message an accepted contact" },
-    ];
+    const cmds = [{ cmd: "/msg", syntax: "/msg <username> <text>", help: "Message an accepted contact" }];
     if (activeChat && activeChat.kind === "room") {
       const rmeta = roomsMap.get(activeChat.id.toLowerCase());
       if (rmeta && (rmeta.my_role === "owner" || rmeta.my_role === "admin")) {
@@ -701,8 +765,7 @@
       cmdPopup.hidden = true;
       return;
     }
-    const q = val.toLowerCase();
-    const matches = getAvailableCommands().filter((c) => c.cmd.startsWith(q));
+    const matches = getAvailableCommands().filter((c) => c.cmd.startsWith(val.toLowerCase()));
     if (matches.length === 0) {
       cmdPopup.hidden = true;
       return;
@@ -714,7 +777,7 @@
       btn.type = "button";
       btn.className = idx === cmdActiveIndex ? "cmd-option active" : "cmd-option";
       const left = document.createElement("span");
-      left.className = "cmd-name";
+      left.className = "cmd-syntax";
       left.textContent = item.syntax;
       const right = document.createElement("span");
       right.className = "cmd-help";
@@ -744,10 +807,7 @@
     const now = Date.now();
     if (activeChat && ws && ws.readyState === WebSocket.OPEN && !msgInput.value.startsWith("/") && now - lastTypingSent > 1500) {
       lastTypingSent = now;
-      const pkt = activeChat.kind === "dm"
-        ? { type: "typing", to: activeChat.id }
-        : { type: "typing", room: activeChat.id };
-      ws.send(JSON.stringify(pkt));
+      ws.send(JSON.stringify(activeChat.kind === "dm" ? { type: "typing", to: activeChat.id } : { type: "typing", room: activeChat.id }));
     }
   });
 
@@ -780,66 +840,8 @@
     autoGrowComposer();
   });
 
-  // --- Dialogs: Add Contact, Requests, My Invite + QR, Scan QR, Group Create, Explore, Info, Settings, Redeem ---
-  function openAddContactModal() {
-    lookupUsername.value = "";
-    lookupResult.hidden = true;
-    lookupResult.textContent = "";
-    addContactModal.hidden = false;
-    lookupUsername.focus();
-  }
-
-  lookupForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const uname = lookupUsername.value.trim();
-    if (!uname) return;
-    lookupResult.textContent = "";
-    lookupResult.hidden = false;
-    try {
-      const u = await apiJson(`/api/users/lookup?username=${encodeURIComponent(uname)}`);
-      const info = document.createElement("div");
-      info.innerHTML = "";
-      const nameStrong = document.createElement("strong");
-      nameStrong.textContent = u.display_name || u.username;
-      const sub = document.createElement("div");
-      sub.className = "field-hint";
-      sub.textContent = `@${u.username}`;
-      info.appendChild(nameStrong);
-      info.appendChild(sub);
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn-primary";
-      if (contactsMap.has(u.username.toLowerCase())) {
-        btn.textContent = "Already contacts";
-        btn.disabled = true;
-      } else {
-        btn.textContent = "Send request";
-        btn.addEventListener("click", async () => {
-          btn.disabled = true;
-          try {
-            const res = await apiJson("/api/requests", {
-              method: "POST",
-              body: JSON.stringify({ username: u.username }),
-            });
-            btn.textContent = res.outcome === "auto_accepted" ? "Added!" : "Request sent";
-            await reloadRequestsAndContacts();
-          } catch (err) {
-            btn.textContent = err.message;
-          }
-        });
-      }
-      lookupResult.appendChild(info);
-      lookupResult.appendChild(btn);
-    } catch {
-      const msg = document.createElement("span");
-      msg.className = "field-hint";
-      msg.textContent = "No user found. They may be invite only. Ask them for their invite link or QR.";
-      lookupResult.appendChild(msg);
-    }
-  });
-
-  async function reloadRequestsAndContacts() {
+  // --- Data Sync ---
+  async function reloadState() {
     try {
       const [cData, rData, gData] = await Promise.all([
         apiJson("/api/contacts"),
@@ -857,82 +859,91 @@
       }
       requestsState.incoming = rData.incoming || [];
       requestsState.outgoing = rData.outgoing || [];
-      renderOnlineStrip();
-      renderChatList();
+      renderListPane();
+      updateConversationSubtitle();
     } catch {}
   }
 
-  function openRequestsModal() {
-    incomingRequestsList.textContent = "";
-    outgoingRequestsList.textContent = "";
-
-    if (requestsState.incoming.length === 0) {
-      const p = document.createElement("p");
-      p.className = "field-hint";
-      p.textContent = "No incoming requests.";
-      incomingRequestsList.appendChild(p);
-    } else {
-      for (const req of requestsState.incoming) {
-        const row = document.createElement("div");
-        row.className = "lookup-result";
-        const span = document.createElement("span");
-        span.textContent = `${req.display_name || req.username} (@${req.username})`;
-        const acts = document.createElement("div");
-        acts.style.display = "flex";
-        acts.style.gap = "6px";
-        const acc = document.createElement("button");
-        acc.type = "button";
-        acc.className = "btn-primary";
-        acc.textContent = "Accept";
-        acc.addEventListener("click", async () => {
-          await apiJson(`/api/requests/${req.id}/accept`, { method: "POST" });
-          await reloadRequestsAndContacts();
-          openRequestsModal();
-        });
-        const dec = document.createElement("button");
-        dec.type = "button";
-        dec.className = "btn-secondary";
-        dec.textContent = "Decline";
-        dec.addEventListener("click", async () => {
-          await apiJson(`/api/requests/${req.id}/decline`, { method: "POST" });
-          await reloadRequestsAndContacts();
-          openRequestsModal();
-        });
-        acts.appendChild(acc);
-        acts.appendChild(dec);
-        row.appendChild(span);
-        row.appendChild(acts);
-        incomingRequestsList.appendChild(row);
-      }
-    }
-
-    if (requestsState.outgoing.length === 0) {
-      const p = document.createElement("p");
-      p.className = "field-hint";
-      p.textContent = "No outgoing requests.";
-      outgoingRequestsList.appendChild(p);
-    } else {
-      for (const req of requestsState.outgoing) {
-        const row = document.createElement("div");
-        row.className = "lookup-result";
-        const span = document.createElement("span");
-        span.textContent = `${req.display_name || req.username} (@${req.username})`;
-        const can = document.createElement("button");
-        can.type = "button";
-        can.className = "btn-secondary";
-        can.textContent = "Cancel";
-        can.addEventListener("click", async () => {
-          await apiJson(`/api/requests/${req.id}/cancel`, { method: "POST" });
-          await reloadRequestsAndContacts();
-          openRequestsModal();
-        });
-        row.appendChild(span);
-        row.appendChild(can);
-        outgoingRequestsList.appendChild(row);
-      }
-    }
-    requestsModal.hidden = false;
+  // --- Dialogs ---
+  function openAddContactDialog() {
+    lookupUsername.value = "";
+    lookupResult.hidden = true;
+    lookupResult.textContent = "";
+    openDialog(addContactModal, lookupUsername);
   }
+
+  lookupForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const uname = lookupUsername.value.trim();
+    if (!uname) return;
+    lookupResult.textContent = "";
+    lookupResult.hidden = false;
+    try {
+      const u = await apiJson(`/api/users/lookup?username=${encodeURIComponent(uname)}`);
+      const card = document.createElement("div");
+      card.className = "result-card";
+      const left = document.createElement("div");
+      left.className = "result-left";
+      const av = document.createElement("div");
+      av.className = "avatar";
+      styleAvatar(av, u.display_name || u.username, false);
+      const txt = document.createElement("div");
+      const st = document.createElement("strong");
+      st.textContent = u.display_name || u.username;
+      const sub = document.createElement("div");
+      sub.className = "field-hint";
+      sub.textContent = `@${u.username}`;
+      txt.appendChild(st);
+      txt.appendChild(sub);
+      left.appendChild(av);
+      left.appendChild(txt);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-primary";
+      const incomingMatch = requestsState.incoming.find((r) => r.username.toLowerCase() === u.username.toLowerCase());
+      const outgoingMatch = requestsState.outgoing.find((r) => r.username.toLowerCase() === u.username.toLowerCase());
+
+      if (contactsMap.has(u.username.toLowerCase())) {
+        btn.textContent = "Already contacts";
+        btn.disabled = true;
+      } else if (incomingMatch) {
+        btn.textContent = "Accept";
+        btn.addEventListener("click", async () => {
+          await apiJson(`/api/requests/${incomingMatch.id}/accept`, { method: "POST" });
+          btn.textContent = "Already contacts";
+          btn.disabled = true;
+          await reloadState();
+        });
+      } else if (outgoingMatch) {
+        btn.textContent = "Request sent";
+        btn.disabled = true;
+      } else {
+        btn.textContent = "Send request";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const res = await apiJson("/api/requests", {
+              method: "POST",
+              body: JSON.stringify({ username: u.username }),
+            });
+            btn.textContent = res.outcome === "auto_accepted" ? "Already contacts" : "Request sent";
+            await reloadState();
+          } catch (err) {
+            btn.textContent = err.message;
+          }
+        });
+      }
+      card.appendChild(left);
+      card.appendChild(btn);
+      lookupResult.appendChild(card);
+    } catch {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No user found. They may be invite only. Ask them for their invite link or QR.";
+      lookupResult.appendChild(p);
+    }
+  });
 
   function renderQrSvg(urlText) {
     qrContainer.textContent = "";
@@ -943,59 +954,71 @@
       const tmp = document.createElement("div");
       tmp.innerHTML = qr.createSvgTag(4, 2);
       const svg = tmp.querySelector("svg");
-      if (svg) qrContainer.appendChild(svg);
-    } else {
-      qrContainer.textContent = urlText;
+      if (svg) {
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", `QR code for ${urlText}`);
+        svg.style.width = "100%";
+        svg.style.height = "100%";
+        qrContainer.appendChild(svg);
+        return;
+      }
     }
+    qrContainer.textContent = urlText;
   }
 
-  let currentInviteMode = { kind: "user", roomId: null };
-
-  async function openInviteModal(kind = "user", roomId = null, titleText = "My invite link and QR") {
-    currentInviteMode = { kind, roomId };
-    inviteModalTitle.textContent = titleText;
+  async function openInviteDialog(kind = "user", roomId = null, titleText = "My invite and QR") {
+    inviteTitle.textContent = titleText;
     inviteResetBtn.hidden = kind !== "user";
+    inviteScanOtherBtn.hidden = kind !== "user";
     const endpoint = kind === "user" ? "/api/invites/user" : `/api/rooms/${roomId}/invites`;
     const data = await apiJson(endpoint, { method: "POST" });
     const fullUrl = `${window.location.origin}${data.link}`;
     inviteLinkInput.value = fullUrl;
-    inviteExpiry.textContent = `Expires in 24 hours (${new Date(data.expires_at * 1000).toLocaleString()})`;
+    inviteMeta.textContent = "Expires in 24 hours \u00B7 up to 20 people";
     renderQrSvg(fullUrl);
-    inviteModal.hidden = false;
+    openDialog(inviteModal, inviteCopyBtn);
   }
 
   inviteCopyBtn.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(inviteLinkInput.value);
-      inviteCopyBtn.textContent = "Copied!";
-      setTimeout(() => { inviteCopyBtn.textContent = "Copy"; }, 1500);
     } catch {
       inviteLinkInput.select();
+      document.execCommand("copy");
     }
+    inviteCopyBtn.textContent = "Copied";
+    setTimeout(() => { inviteCopyBtn.textContent = "Copy"; }, 2000);
   });
 
-  inviteResetBtn.addEventListener("click", () => openInviteModal("user", null, "My invite link and QR"));
+  inviteResetBtn.addEventListener("click", () => {
+    openConfirmModal(
+      "Reset invite link?",
+      "This will revoke your current invite link and QR code.",
+      () => openInviteDialog("user", null, "My invite and QR")
+    );
+  });
 
-  // --- Scan QR / Paste Invite ---
+  inviteScanOtherBtn.addEventListener("click", () => {
+    closeDialog(inviteModal, false);
+    openScanDialog();
+  });
+
   function stopCamera() {
     if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
-    if (cameraStream) {
-      cameraStream.getTracks().forEach((t) => t.stop());
-      cameraStream = null;
-    }
+    if (cameraStream) { cameraStream.getTracks().forEach((t) => t.stop()); cameraStream = null; }
     scanVideo.hidden = true;
   }
 
-  function openScanModal() {
+  function openScanDialog() {
     pasteInviteInput.value = "";
     scanError.hidden = true;
-    scanModal.hidden = false;
+    openDialog(scanModal, pasteInviteInput);
   }
 
   startCameraBtn.addEventListener("click", async () => {
     scanError.hidden = true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      scanError.textContent = "Camera unavailable (requires https or localhost). Paste the invite link below.";
+      scanError.textContent = "Camera requires https or localhost. Paste the invite link below.";
       scanError.hidden = false;
       return;
     }
@@ -1021,13 +1044,12 @@
           if (qr) foundText = qr.data;
         }
         if (foundText) {
-          stopCamera();
-          scanModal.hidden = true;
+          closeDialog(scanModal, false);
           openRedeemPreview(foundText);
         }
       }, 300);
     } catch {
-      scanError.textContent = "Camera permission denied or unavailable. Paste the invite link below.";
+      scanError.textContent = "Camera permission denied. Paste the invite link or code below.";
       scanError.hidden = false;
     }
   });
@@ -1036,30 +1058,30 @@
     e.preventDefault();
     const raw = pasteInviteInput.value.trim();
     if (!raw) return;
-    stopCamera();
-    scanModal.hidden = true;
+    closeDialog(scanModal, false);
     await openRedeemPreview(raw);
   });
 
   async function openRedeemPreview(rawTokenOrLink) {
     redeemError.hidden = true;
+    redeemAccept.hidden = false;
     try {
       const prev = await apiJson(`/api/invites/preview?token=${encodeURIComponent(rawTokenOrLink)}`);
       redeemTitle.textContent = prev.kind === "user" ? "Add contact?" : "Join group?";
       redeemDesc.textContent = prev.kind === "user"
-        ? `Add ${prev.display_name || prev.username} (@${prev.username}) as a contact?`
-        : `Join group #${prev.name}?`;
+        ? `Add ${prev.display_name || prev.username} as a contact?`
+        : `Join ${prev.name}?`;
       redeemAccept.onclick = async () => {
         try {
           const res = await apiJson("/api/invites/redeem", {
             method: "POST",
             body: JSON.stringify({ token: rawTokenOrLink }),
           });
-          redeemModal.hidden = true;
+          closeDialog(redeemModal, false);
           pendingInviteToken = null;
           try { sessionStorage.removeItem("pending_invite"); } catch {}
           if (window.location.pathname.startsWith("/invite/")) history.replaceState(null, "", "/");
-          await reloadRequestsAndContacts();
+          await reloadState();
           if (res.kind === "user") selectChat("dm", res.username);
           else if (res.room) selectChat("room", res.room.name);
         } catch (err) {
@@ -1067,16 +1089,95 @@
           redeemError.hidden = false;
         }
       };
-      redeemModal.hidden = false;
+      openDialog(redeemModal, redeemAccept);
     } catch (err) {
       redeemTitle.textContent = "Invalid invite";
       redeemDesc.textContent = err.message;
       redeemAccept.hidden = true;
-      redeemModal.hidden = false;
+      openDialog(redeemModal);
     }
   }
 
-  // --- Group Creation, Explore, & Info Panel ---
+  function openRequestsModal() {
+    requestsBody.textContent = "";
+    const inc = requestsState.incoming;
+    const out = requestsState.outgoing;
+
+    if (inc.length === 0 && out.length === 0) {
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = "No pending requests";
+      requestsBody.appendChild(p);
+      openDialog(requestsModal);
+      return;
+    }
+
+    for (const r of inc) {
+      const card = document.createElement("div");
+      card.className = "result-card";
+      const sp = document.createElement("span");
+      sp.textContent = `${r.display_name || r.username} (@${r.username}) wants to connect`;
+      const acts = document.createElement("div");
+      acts.style.display = "flex";
+      acts.style.gap = "6px";
+      const acc = document.createElement("button");
+      acc.type = "button";
+      acc.className = "btn-primary";
+      acc.textContent = "Accept";
+      acc.addEventListener("click", async () => {
+        await apiJson(`/api/requests/${r.id}/accept`, { method: "POST" });
+        await reloadState();
+        openRequestsModal();
+      });
+      const dec = document.createElement("button");
+      dec.type = "button";
+      dec.className = "btn-secondary";
+      dec.textContent = "Decline";
+      dec.addEventListener("click", async () => {
+        await apiJson(`/api/requests/${r.id}/decline`, { method: "POST" });
+        await reloadState();
+        openRequestsModal();
+      });
+      acts.appendChild(acc);
+      acts.appendChild(dec);
+      card.appendChild(sp);
+      card.appendChild(acts);
+      requestsBody.appendChild(card);
+    }
+
+    for (const r of out) {
+      const card = document.createElement("div");
+      card.className = "result-card";
+      const sp = document.createElement("span");
+      sp.textContent = `Sent to ${r.display_name || r.username} (@${r.username})`;
+      const can = document.createElement("button");
+      can.type = "button";
+      can.className = "btn-secondary";
+      can.textContent = "Cancel";
+      can.addEventListener("click", async () => {
+        await apiJson(`/api/requests/${r.id}/cancel`, { method: "POST" });
+        await reloadState();
+        openRequestsModal();
+      });
+      card.appendChild(sp);
+      card.appendChild(can);
+      requestsBody.appendChild(card);
+    }
+    openDialog(requestsModal);
+  }
+
+  visPrivateBtn.addEventListener("click", () => {
+    groupVisibility = "private";
+    visPrivateBtn.classList.add("active");
+    visPublicBtn.classList.remove("active");
+  });
+
+  visPublicBtn.addEventListener("click", () => {
+    groupVisibility = "public";
+    visPublicBtn.classList.add("active");
+    visPrivateBtn.classList.remove("active");
+  });
+
   createGroupForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     createGroupError.hidden = true;
@@ -1086,44 +1187,44 @@
         body: JSON.stringify({
           name: groupNameInput.value.trim(),
           description: groupDescInput.value.trim(),
-          visibility: groupVisSelect.value,
+          visibility: groupVisibility,
         }),
       });
-      createGroupModal.hidden = true;
+      closeDialog(createGroupModal, false);
       groupNameInput.value = "";
       groupDescInput.value = "";
-      await reloadRequestsAndContacts();
+      await reloadState();
       await selectChat("room", res.room.name);
-      await openInviteModal("room", res.room.id, `Invite to #${res.room.name}`);
+      await openInviteDialog("room", res.room.id, `Invite to ${res.room.name}`);
     } catch (err) {
       createGroupError.textContent = err.message;
       createGroupError.hidden = false;
     }
   });
 
-  async function openExploreModal() {
+  async function openExploreDialog() {
     exploreList.textContent = "";
-    exploreModal.hidden = false;
+    openDialog(exploreModal);
     const data = await apiJson("/api/rooms/explore");
     const rooms = data.rooms || [];
     if (rooms.length === 0) {
       const p = document.createElement("p");
-      p.className = "field-hint";
+      p.className = "muted";
       p.textContent = "No public groups available.";
       exploreList.appendChild(p);
       return;
     }
     for (const r of rooms) {
-      const row = document.createElement("div");
-      row.className = "lookup-result";
-      const left = document.createElement("div");
+      const card = document.createElement("div");
+      card.className = "result-card";
+      const txt = document.createElement("div");
       const st = document.createElement("strong");
-      st.textContent = `#${r.name}`;
+      st.textContent = r.name;
       const sub = document.createElement("div");
       sub.className = "field-hint";
       sub.textContent = `${r.member_count} members${r.description ? ` \u00B7 ${r.description}` : ""}`;
-      left.appendChild(st);
-      left.appendChild(sub);
+      txt.appendChild(st);
+      txt.appendChild(sub);
 
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1131,25 +1232,25 @@
       if (roomsMap.has(r.name.toLowerCase())) {
         btn.textContent = "Open";
         btn.addEventListener("click", () => {
-          exploreModal.hidden = true;
+          closeDialog(exploreModal, false);
           selectChat("room", r.name);
         });
       } else {
         btn.textContent = "Join";
         btn.addEventListener("click", async () => {
           await apiJson(`/api/rooms/${r.id}/join`, { method: "POST" });
-          await reloadRequestsAndContacts();
-          exploreModal.hidden = true;
+          await reloadState();
+          closeDialog(exploreModal, false);
           selectChat("room", r.name);
         });
       }
-      row.appendChild(left);
-      row.appendChild(btn);
-      exploreList.appendChild(row);
+      card.appendChild(txt);
+      card.appendChild(btn);
+      exploreList.appendChild(card);
     }
   }
 
-  async function openInfoModal() {
+  async function openInfoDialog() {
     if (!activeChat) return;
     infoBody.textContent = "";
     infoActions.textContent = "";
@@ -1158,8 +1259,8 @@
       const uname = activeChat.id;
       infoTitle.textContent = displayNames.get(uname) || uname;
       const p = document.createElement("p");
-      p.className = "field-hint";
-      p.textContent = `Username: @${uname}`;
+      p.className = "muted";
+      p.textContent = `@${uname}`;
       infoBody.appendChild(p);
 
       const remBtn = document.createElement("button");
@@ -1167,11 +1268,11 @@
       remBtn.className = "btn-secondary";
       remBtn.textContent = "Remove contact";
       remBtn.addEventListener("click", () => {
-        infoModal.hidden = true;
+        closeDialog(infoModal, false);
         openConfirmModal("Remove contact?", `Remove ${uname} from your contacts?`, async () => {
           await apiJson(`/api/contacts/${encodeURIComponent(uname)}`, { method: "DELETE" });
           activeChat = null;
-          await reloadRequestsAndContacts();
+          await reloadState();
           syncConversationVisibility();
         });
       });
@@ -1179,36 +1280,37 @@
       const blkBtn = document.createElement("button");
       blkBtn.type = "button";
       blkBtn.className = "btn-danger";
-      blkBtn.textContent = "Block user";
+      blkBtn.textContent = "Block";
       blkBtn.addEventListener("click", () => {
-        infoModal.hidden = true;
-        openConfirmModal("Block user?", `Block ${uname}? Neither of you will be able to message.`, async () => {
+        closeDialog(infoModal, false);
+        openConfirmModal("Block user?", `Block ${uname}? Blocked users cannot message you.`, async () => {
           await apiJson("/api/blocks", { method: "POST", body: JSON.stringify({ username: uname }) });
           await apiJson(`/api/contacts/${encodeURIComponent(uname)}`, { method: "DELETE" });
           activeChat = null;
-          await reloadRequestsAndContacts();
+          await reloadState();
           syncConversationVisibility();
         });
       });
 
       infoActions.appendChild(remBtn);
       infoActions.appendChild(blkBtn);
-      infoModal.hidden = false;
+      openDialog(infoModal);
       return;
     }
 
     const rmeta = roomsMap.get(activeChat.id.toLowerCase());
     if (!rmeta) return;
-    infoTitle.textContent = `#${rmeta.name} (${rmeta.visibility})`;
+    infoTitle.textContent = `${rmeta.name} (${rmeta.visibility})`;
     const data = await apiJson(`/api/rooms/${rmeta.id}/members`);
+    roomMembersCache.set(rmeta.id, data.members || []);
     const canManage = rmeta.my_role === "owner" || rmeta.my_role === "admin";
 
     for (const m of data.members || []) {
-      const row = document.createElement("div");
-      row.className = "lookup-result";
+      const card = document.createElement("div");
+      card.className = "result-card";
       const sp = document.createElement("span");
       sp.textContent = `${m.display_name || m.username} (@${m.username}) \u00B7 ${m.role}`;
-      row.appendChild(sp);
+      card.appendChild(sp);
       if (canManage && m.username.toLowerCase() !== myNick.toLowerCase()) {
         const rb = document.createElement("button");
         rb.type = "button";
@@ -1216,11 +1318,11 @@
         rb.textContent = "Remove";
         rb.addEventListener("click", async () => {
           await apiJson(`/api/rooms/${rmeta.id}/members/${encodeURIComponent(m.username)}/remove`, { method: "POST" });
-          openInfoModal();
+          openInfoDialog();
         });
-        row.appendChild(rb);
+        card.appendChild(rb);
       }
-      infoBody.appendChild(row);
+      infoBody.appendChild(card);
     }
 
     if (canManage) {
@@ -1229,8 +1331,8 @@
       invBtn.className = "btn-primary";
       invBtn.textContent = "Invite people";
       invBtn.addEventListener("click", () => {
-        infoModal.hidden = true;
-        openInviteModal("room", rmeta.id, `Invite to #${rmeta.name}`);
+        closeDialog(infoModal, false);
+        openInviteDialog("room", rmeta.id, `Invite to ${rmeta.name}`);
       });
       infoActions.appendChild(invBtn);
     }
@@ -1239,20 +1341,24 @@
     leaveBtn.type = "button";
     leaveBtn.className = "btn-danger";
     leaveBtn.textContent = "Leave group";
-    leaveBtn.addEventListener("click", async () => {
-      await apiJson(`/api/rooms/${rmeta.id}/leave`, { method: "POST" });
-      infoModal.hidden = true;
-      activeChat = null;
-      await reloadRequestsAndContacts();
-      syncConversationVisibility();
+    leaveBtn.addEventListener("click", () => {
+      closeDialog(infoModal, false);
+      openConfirmModal("Leave group?", `Leave ${rmeta.name}? You will lose access unless invited again.`, async () => {
+        await apiJson(`/api/rooms/${rmeta.id}/leave`, { method: "POST" });
+        activeChat = null;
+        await reloadState();
+        syncConversationVisibility();
+      });
     });
     infoActions.appendChild(leaveBtn);
-    infoModal.hidden = false;
+    openDialog(infoModal);
   }
 
-  async function openSettingsModal() {
+  async function openSettingsDialog() {
     settingsDisplay.value = myDisplayName || myNick;
     settingsFindMode.value = myFindMode || "anyone_with_username";
+    settingsTheme.value = themeMode;
+    settingsAdminLink.hidden = !isAdmin;
     blockedList.textContent = "";
     try {
       const data = await apiJson("/api/blocks");
@@ -1264,8 +1370,8 @@
         blockedList.appendChild(p);
       } else {
         for (const b of blocked) {
-          const row = document.createElement("div");
-          row.className = "lookup-result";
+          const card = document.createElement("div");
+          card.className = "result-card";
           const sp = document.createElement("span");
           sp.textContent = `${b.display_name || b.username} (@${b.username})`;
           const ub = document.createElement("button");
@@ -1274,19 +1380,22 @@
           ub.textContent = "Unblock";
           ub.addEventListener("click", async () => {
             await apiJson(`/api/blocks/${encodeURIComponent(b.username)}`, { method: "DELETE" });
-            openSettingsModal();
+            openSettingsDialog();
           });
-          row.appendChild(sp);
-          row.appendChild(ub);
-          blockedList.appendChild(row);
+          card.appendChild(sp);
+          card.appendChild(ub);
+          blockedList.appendChild(card);
         }
       }
     } catch {}
-    settingsModal.hidden = false;
+    openDialog(settingsModal, settingsDisplay);
   }
 
   settingsForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    themeMode = settingsTheme.value;
+    try { localStorage.setItem("netchat_theme", themeMode); } catch {}
+    applyTheme();
     const updated = await apiJson("/api/me/settings", {
       method: "PATCH",
       body: JSON.stringify({
@@ -1296,27 +1405,30 @@
     });
     myDisplayName = updated.display_name;
     myFindMode = updated.find_mode;
-    meName.textContent = myDisplayName;
-    settingsModal.hidden = true;
+    meDisplay.textContent = myDisplayName;
+    styleAvatar(meAvatar, myDisplayName, false);
+    closeDialog(settingsModal);
   });
 
   function openConfirmModal(title, message, onConfirm) {
     confirmTitle.textContent = title;
     confirmMsg.textContent = message;
     pendingConfirm = onConfirm;
-    confirmModal.hidden = false;
+    openDialog(confirmModal, confirmOk);
   }
 
-  // --- Network Slide-Over Drawer ---
+  // --- Network Drawer ---
   function openNetworkDrawer() {
     drawerBackdrop.hidden = false;
     networkDrawer.hidden = false;
+    railNetwork.classList.add("active");
     drawerCloseBtn.focus();
   }
 
   function closeNetworkDrawer() {
     drawerBackdrop.hidden = true;
     networkDrawer.hidden = true;
+    railNetwork.classList.remove("active");
   }
 
   function switchDrawerTab(tab) {
@@ -1352,13 +1464,13 @@
     const head = document.createElement("div");
     head.className = "ev-head";
     const num = document.createElement("span");
-    num.className = "ev-num";
+    num.className = "muted";
     num.textContent = ev.num || "00";
     const step = document.createElement("span");
     step.className = "ev-step";
     step.textContent = `${ev.step}()`;
     const ts = document.createElement("span");
-    ts.className = "ev-num";
+    ts.className = "muted";
     ts.style.marginLeft = "auto";
     ts.textContent = formatLogTime(ev.ts);
     head.appendChild(num);
@@ -1396,22 +1508,18 @@
     });
   }
 
-  // --- WebSocket Connection ---
+  // --- WebSocket Session ---
   function enterChatScreen() {
     authScreen.hidden = true;
     chatScreen.hidden = false;
     styleAvatar(meAvatar, myDisplayName || myNick, false);
-    meName.textContent = myDisplayName || myNick;
-    menuAdminLink.hidden = !isAdmin;
-    setConnStatus("connected");
+    meDisplay.textContent = myDisplayName || myNick;
+    meUsername.textContent = `@${myNick}`;
+    offlineBanner.hidden = true;
     syncConversationVisibility();
-    renderOnlineStrip();
-    renderChatList();
+    renderListPane();
     connectEventsSocket();
-    if (pendingInviteToken) {
-      redeemAccept.hidden = false;
-      openRedeemPreview(pendingInviteToken);
-    }
+    if (pendingInviteToken) openRedeemPreview(pendingInviteToken);
   }
 
   function exitToAuthScreen(reason) {
@@ -1424,7 +1532,7 @@
     contactsMap.clear();
     roomsMap.clear();
     chatStore.clear();
-    refreshJoinStatus();
+    refreshAuthStatus();
     if (reason) { loginError.textContent = reason; loginError.hidden = false; }
   }
 
@@ -1432,7 +1540,8 @@
     if (manualDisconnect || !myNick) return;
     const delayMs = Math.min(16000, 1000 * Math.pow(2, reconnectAttempts));
     reconnectAttempts++;
-    setConnStatus("reconnecting", `You are offline. Reconnecting in ${Math.round(delayMs / 1000)}s...`);
+    offlineText.textContent = `You are offline. Reconnecting in ${Math.round(delayMs / 1000)}s...`;
+    offlineBanner.hidden = false;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connectWebSocket(true);
@@ -1467,9 +1576,7 @@
           displayNames.set(c.username, c.display_name || c.username);
         }
         roomsMap.clear();
-        for (const r of msg.rooms || []) {
-          roomsMap.set(r.name.toLowerCase(), r);
-        }
+        for (const r of msg.rooms || []) roomsMap.set(r.name.toLowerCase(), r);
         if (msg.requests) {
           requestsState.incoming = msg.requests.incoming || [];
           requestsState.outgoing = msg.requests.outgoing || [];
@@ -1478,23 +1585,19 @@
           joined = true;
           enterChatScreen();
         } else {
-          setConnStatus("connected");
-          renderOnlineStrip();
-          renderChatList();
+          offlineBanner.hidden = true;
+          renderListPane();
           updateConversationHeader();
         }
       } else if (msg.type === "presence") {
         const c = contactsMap.get(String(msg.username || "").toLowerCase());
         if (c) {
           c.online = Boolean(msg.online);
-          renderOnlineStrip();
-          renderChatList();
+          renderListPane();
           updateConversationSubtitle();
         }
-      } else if (msg.type === "contact_request") {
-        await reloadRequestsAndContacts();
-      } else if (msg.type === "contact_added" || msg.type === "contact_removed" || msg.type === "room_added" || msg.type === "room_removed" || msg.type === "member_joined" || msg.type === "member_left") {
-        await reloadRequestsAndContacts();
+      } else if (["contact_request", "contact_added", "contact_removed", "room_added", "room_removed", "member_joined", "member_left"].includes(msg.type)) {
+        await reloadState();
         if (msg.type === "room_removed" && activeChat && activeChat.kind === "room" && activeChat.id.toLowerCase() === String(msg.room || "").toLowerCase()) {
           activeChat = null;
           syncConversationVisibility();
@@ -1562,19 +1665,16 @@
   async function checkAutoLogin() {
     try {
       const resp = await fetch("/api/me");
-      if (resp.ok) {
-        startSession(await resp.json());
-        return;
-      }
+      if (resp.ok) { startSession(await resp.json()); return; }
     } catch {}
-    refreshJoinStatus();
+    refreshAuthStatus();
   }
 
-  // --- Event Listeners ---
+  // --- Wiring ---
   tabLogin.addEventListener("click", () => switchAuthTab("login"));
   tabRegister.addEventListener("click", () => switchAuthTab("register"));
-  loginTogglePw.addEventListener("click", () => togglePasswordVisibility(loginPassword, loginTogglePw));
-  regTogglePw.addEventListener("click", () => togglePasswordVisibility(regPassword, regTogglePw));
+  loginTogglePw.addEventListener("click", () => togglePw(loginPassword, loginTogglePw));
+  regTogglePw.addEventListener("click", () => togglePw(regPassword, regTogglePw));
 
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1620,46 +1720,34 @@
     }
   });
 
-  newChatBtn.addEventListener("click", (e) => {
+  railChats.addEventListener("click", () => setRailMode("chats"));
+  railContacts.addEventListener("click", () => setRailMode("contacts"));
+  railNetwork.addEventListener("click", openNetworkDrawer);
+  railSettings.addEventListener("click", openSettingsDialog);
+  meFooterBtn.addEventListener("click", openSettingsDialog);
+
+  plusBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    leftMenu.hidden = true;
-    newChatMenu.hidden = !newChatMenu.hidden;
+    const open = plusMenu.hidden;
+    plusMenu.hidden = !open;
+    plusBtn.setAttribute("aria-expanded", String(open));
   });
 
-  leftMenuBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    newChatMenu.hidden = true;
-    leftMenu.hidden = !leftMenu.hidden;
-  });
+  document.getElementById("pm-add-contact").addEventListener("click", () => { plusMenu.hidden = true; openAddContactDialog(); });
+  document.getElementById("pm-my-invite").addEventListener("click", () => { plusMenu.hidden = true; openInviteDialog("user"); });
+  document.getElementById("pm-scan-invite").addEventListener("click", () => { plusMenu.hidden = true; openScanDialog(); });
+  document.getElementById("pm-create-group").addEventListener("click", () => { plusMenu.hidden = true; createGroupError.hidden = true; openDialog(createGroupModal, groupNameInput); });
+  document.getElementById("pm-explore").addEventListener("click", () => { plusMenu.hidden = true; openExploreDialog(); });
 
-  document.getElementById("nc-add-contact").addEventListener("click", () => { newChatMenu.hidden = true; openAddContactModal(); });
-  document.getElementById("nc-new-group").addEventListener("click", () => { newChatMenu.hidden = true; createGroupError.hidden = true; createGroupModal.hidden = false; });
-  document.getElementById("nc-join-invite").addEventListener("click", () => { newChatMenu.hidden = true; openScanModal(); });
-  document.getElementById("nc-scan-qr").addEventListener("click", () => { newChatMenu.hidden = true; openScanModal(); });
-  document.getElementById("nc-explore").addEventListener("click", () => { newChatMenu.hidden = true; openExploreModal(); });
+  document.getElementById("card-add-contact").addEventListener("click", openAddContactDialog);
+  document.getElementById("card-my-invite").addEventListener("click", () => openInviteDialog("user"));
+  document.getElementById("card-scan-invite").addEventListener("click", openScanDialog);
+  document.getElementById("card-create-group").addEventListener("click", () => { createGroupError.hidden = true; openDialog(createGroupModal, groupNameInput); });
+  document.getElementById("link-explore").addEventListener("click", openExploreDialog);
 
-  document.getElementById("card-add-contact").addEventListener("click", openAddContactModal);
-  document.getElementById("card-my-invite").addEventListener("click", () => openInviteModal("user"));
-  document.getElementById("card-scan-invite").addEventListener("click", openScanModal);
-  document.getElementById("card-create-group").addEventListener("click", () => { createGroupError.hidden = true; createGroupModal.hidden = false; });
-  document.getElementById("link-explore-public").addEventListener("click", openExploreModal);
-
-  menuNetworkBtn.addEventListener("click", () => { leftMenu.hidden = true; openNetworkDrawer(); });
-  menuSettingsBtn.addEventListener("click", () => { leftMenu.hidden = true; openSettingsModal(); });
-  menuThemeBtn.addEventListener("click", cycleTheme);
-  menuLogoutBtn.addEventListener("click", async () => {
-    leftMenu.hidden = true;
-    manualDisconnect = true;
-    try { await fetch("/api/logout", { method: "POST" }); } catch {}
-    if (ws) { ws.close(); ws = null; }
-    exitToAuthScreen("");
-  });
-
-  chatSearchInput.addEventListener("input", renderChatList);
-  mobileBackBtn.addEventListener("click", (e) => { e.stopPropagation(); appShell.classList.remove("mobile-chat-open"); });
-  convInfoBtn.addEventListener("click", openInfoModal);
-  convHeaderClick.addEventListener("click", () => { if (activeChat) openInfoModal(); });
-
+  chatSearchInput.addEventListener("input", renderListPane);
+  mobileBackBtn.addEventListener("click", () => appShell.classList.remove("mobile-chat-open"));
+  convInfoBtn.addEventListener("click", openInfoDialog);
   networkBtn.addEventListener("click", openNetworkDrawer);
   drawerCloseBtn.addEventListener("click", closeNetworkDrawer);
   drawerBackdrop.addEventListener("click", closeNetworkDrawer);
@@ -1670,50 +1758,49 @@
   messagesArea.addEventListener("scroll", () => { if (isNearBottom()) scrollBottomBtn.hidden = true; });
   scrollBottomBtn.addEventListener("click", () => { messagesArea.scrollTop = messagesArea.scrollHeight; scrollBottomBtn.hidden = true; });
 
-  document.getElementById("add-contact-close").addEventListener("click", () => { addContactModal.hidden = true; });
-  document.getElementById("requests-close").addEventListener("click", () => { requestsModal.hidden = true; });
-  document.getElementById("invite-close").addEventListener("click", () => { inviteModal.hidden = true; });
-  document.getElementById("scan-close").addEventListener("click", () => { stopCamera(); scanModal.hidden = true; });
-  document.getElementById("create-group-close").addEventListener("click", () => { createGroupModal.hidden = true; });
-  document.getElementById("explore-close").addEventListener("click", () => { exploreModal.hidden = true; });
-  document.getElementById("info-close").addEventListener("click", () => { infoModal.hidden = true; });
-  document.getElementById("settings-close").addEventListener("click", () => { settingsModal.hidden = true; });
+  settingsLogoutBtn.addEventListener("click", async () => {
+    closeDialog(settingsModal, false);
+    manualDisconnect = true;
+    try { await fetch("/api/logout", { method: "POST" }); } catch {}
+    if (ws) { ws.close(); ws = null; }
+    exitToAuthScreen("");
+  });
+
+  // Modal Close Buttons
+  document.getElementById("add-contact-close").addEventListener("click", () => closeDialog(addContactModal));
+  document.getElementById("invite-close").addEventListener("click", () => closeDialog(inviteModal));
+  document.getElementById("scan-close").addEventListener("click", () => closeDialog(scanModal));
+  document.getElementById("create-group-close").addEventListener("click", () => closeDialog(createGroupModal));
+  document.getElementById("requests-close").addEventListener("click", () => closeDialog(requestsModal));
+  document.getElementById("info-close").addEventListener("click", () => closeDialog(infoModal));
+  document.getElementById("settings-close").addEventListener("click", () => closeDialog(settingsModal));
+  document.getElementById("explore-close").addEventListener("click", () => closeDialog(exploreModal));
+  document.getElementById("redeem-close").addEventListener("click", () => closeDialog(redeemModal));
   document.getElementById("redeem-cancel").addEventListener("click", () => {
-    redeemModal.hidden = true;
-    redeemAccept.hidden = false;
+    closeDialog(redeemModal);
     pendingInviteToken = null;
     try { sessionStorage.removeItem("pending_invite"); } catch {}
     if (window.location.pathname.startsWith("/invite/")) history.replaceState(null, "", "/");
   });
-  document.getElementById("confirm-cancel").addEventListener("click", () => { confirmModal.hidden = true; pendingConfirm = null; });
+  document.getElementById("confirm-close").addEventListener("click", () => { pendingConfirm = null; closeDialog(confirmModal); });
+  document.getElementById("confirm-cancel").addEventListener("click", () => { pendingConfirm = null; closeDialog(confirmModal); });
   confirmOk.addEventListener("click", () => {
     const fn = pendingConfirm;
-    confirmModal.hidden = true;
     pendingConfirm = null;
+    closeDialog(confirmModal);
     if (fn) fn();
   });
 
-  document.addEventListener("click", () => { leftMenu.hidden = true; newChatMenu.hidden = true; });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      if (!networkDrawer.hidden) closeNetworkDrawer();
-      stopCamera();
-      addContactModal.hidden = true;
-      requestsModal.hidden = true;
-      inviteModal.hidden = true;
-      scanModal.hidden = true;
-      createGroupModal.hidden = true;
-      exploreModal.hidden = true;
-      infoModal.hidden = true;
-      settingsModal.hidden = true;
-      redeemModal.hidden = true;
-      confirmModal.hidden = true;
-      leftMenu.hidden = true;
-      newChatMenu.hidden = true;
-    }
+  document.addEventListener("click", () => {
+    plusMenu.hidden = true;
+    plusBtn.setAttribute("aria-expanded", "false");
   });
 
-  window.addEventListener("offline", () => setConnStatus("offline", "You are offline. Reconnecting..."));
+  window.addEventListener("offline", () => {
+    offlineText.textContent = "You are offline. Reconnecting...";
+    offlineBanner.hidden = false;
+  });
+
   window.addEventListener("online", () => {
     if (!manualDisconnect && !chatScreen.hidden && (!ws || ws.readyState !== WebSocket.OPEN)) {
       reconnectAttempts = 0;
