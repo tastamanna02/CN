@@ -1,0 +1,33 @@
+"""Application configuration loaded from environment variables (.env)."""
+
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _get_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"Configuration error: {name} must be an integer, got {raw!r}.") from exc
+
+
+HOST: str = os.getenv("HOST", "0.0.0.0").strip() or "0.0.0.0"
+WEB_PORT: int = _get_int("WEB_PORT", 8000)
+TCP_PORT: int = _get_int("TCP_PORT", 55555)
+TCP_BACKLOG: int = _get_int("TCP_BACKLOG", 5)
+
+ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "").strip()
+if not ADMIN_PASSWORD:
+    raise RuntimeError(
+        "Configuration error: ADMIN_PASSWORD is missing. "
+        "Copy .env.example to .env and set ADMIN_PASSWORD."
+    )
+
+MAX_MESSAGE_LEN: int = _get_int("MAX_MESSAGE_LEN", 500)
+MAX_FILE_MB: int = _get_int("MAX_FILE_MB", 5)
+RATE_LIMIT_PER_SEC: int = _get_int("RATE_LIMIT_PER_SEC", 5)
