@@ -136,13 +136,6 @@ def receive(server: socket.socket) -> None:
                 is_admin=is_admin,
                 close=lambda c=client: c.close(),
             )
-            if conn is None:
-                client.sendall(
-                    protocol.build("error", text="Already signed in elsewhere", message="Already signed in elsewhere")
-                )
-                client.close()
-                print(f"[REJECT] Already signed in elsewhere '{nickname}' from {addr_str}")
-                continue
 
             print(f"[AUTH] {addr_str} -> {nickname}")
             contacts = db.get_contacts(user["id"])

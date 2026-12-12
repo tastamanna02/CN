@@ -63,15 +63,14 @@ class ChatHub:
         close: Callable[[], None] | None = None,
         display_name: str = "",
         user_id: int = 0,
-    ) -> Connection | None:
-        """Register a new connection if nickname is not already taken.
-
-        Returns the created Connection, or None if the nickname is a duplicate.
-        """
+    ) -> Connection:
+        """Register a new connection; newest login replaces any existing session atomically."""
+        replaced: list[Connection] = []
+        norm = nickname.strip().lower()
         with self._lock:
-            for existing in self.connections.values():
-                if existing.nickname.lower() == nickname.lower():
-                    return None
+            for existing_id, existing in list(self.connections.items()):
+                if existing.nickname.lower() == norm or (user_id and existing.user_id == user_id):
+                    replaced.append(self.connections.pop(existing_id))
             conn_id = uuid.uuid4().hex[:12]
             conn = Connection(
                 conn_id=conn_id,
@@ -86,7 +85,24 @@ class ChatHub:
                 close=close or (lambda: None),
             )
             self.connections[conn_id] = conn
-            return conn
+
+        for old_conn in replaced:
+            rate_limiter.remove(old_conn.conn_id)
+            try:
+                old_conn.send(
+                    protocol.build(
+                        "signed_out_elsewhere",
+                        text="You were signed out because your account signed in on another device.",
+                    )
+                )
+            except Exception:
+                pass
+            try:
+                old_conn.close()
+            except Exception:
+                pass
+            netstats.record("close", f'reason="signed_out_elsewhere" ({old_conn.nickname})')
+        return conn
 
     def remove(self, conn_id: str) -> Connection | None:
         """Remove and return a connection by ID, or None if not present."""
@@ -242,6 +258,24 @@ class ChatHub:
         """No-op in privacy-first mode (global user lists are never broadcast)."""
         return
 
+    def disconnect_user(self, nickname: str, reason: str = "logout") -> bool:
+        """Disconnect any active connection for nickname (e.g. on HTTP logout)."""
+        norm = nickname.strip().lower()
+        removed: list[Connection] = []
+        with self._lock:
+            for cid, c in list(self.connections.items()):
+                if c.nickname.lower() == norm:
+                    removed.append(self.connections.pop(cid))
+        for c in removed:
+            rate_limiter.remove(c.conn_id)
+            try:
+                c.close()
+            except Exception:
+                pass
+            netstats.record("close", f'reason="{reason}" ({c.nickname})')
+            self.notify_presence(c.user_id, c.nickname, False)
+        return bool(removed)
+
     def kick_user(
         self,
         nickname: str,
@@ -267,6 +301,8 @@ class ChatHub:
         except Exception:
             pass
 
+        netstats.record("close", f'reason="kicked" ({target.nickname})')
+        self.notify_presence(target.user_id, target.nickname, False)
         notice = broadcast_text or f"{target.nickname} was kicked by an admin"
         self.broadcast(
             target.room,
@@ -823,7 +859,7 @@ class ChatHub:
             "connections": sorted(conns, key=lambda c: c["nickname"].lower()),
         }
 
-    def heartbeat_tick(self, timeout_sec: float = 30.0) -> None:
+    def heartbeat_tick(self, timeout_sec: float = 20.0) -> None:
         """Send ping to all clients and drop any that missed pong past timeout_sec."""
         now = time.time()
         with self._lock:
@@ -853,6 +889,7 @@ class ChatHub:
                     removed.close()
                 except Exception:
                     pass
+                self.notify_presence(removed.user_id, removed.nickname, False)
                 self.broadcast(
                     removed.room,
                     protocol.build(
@@ -866,7 +903,7 @@ class ChatHub:
                 self.broadcast_users(removed.room)
 
     def start_heartbeat(
-        self, stop_event: threading.Event, interval_sec: float = 10.0, timeout_sec: float = 30.0
+        self, stop_event: threading.Event, interval_sec: float = 10.0, timeout_sec: float = 20.0
     ) -> threading.Thread:
         """Start the periodic heartbeat thread."""
 

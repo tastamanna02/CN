@@ -1564,9 +1564,10 @@
 
       if (msg.type === "ping") { socket.send(JSON.stringify({ type: "pong", ts: msg.ts })); return; }
 
-      if (msg.type === "ban" || msg.type === "kicked") {
+      if (msg.type === "ban" || msg.type === "kicked" || msg.type === "signed_out_elsewhere") {
         authRejected = true;
         manualDisconnect = true;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
         socket.close();
         exitToAuthScreen(msg.text || "Disconnected by server.");
       } else if (msg.type === "hello") {

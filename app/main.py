@@ -27,7 +27,7 @@ async def lifespan(_app: FastAPI):
     db.init_db()
     server_socket, _tcp_thread = tcp_server.start_in_background()
     stop_heartbeat = threading.Event()
-    hub.start_heartbeat(stop_heartbeat, interval_sec=10.0, timeout_sec=30.0)
+    hub.start_heartbeat(stop_heartbeat, interval_sec=10.0, timeout_sec=20.0)
     try:
         yield
     finally:
@@ -94,12 +94,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             is_admin=is_admin,
             close=lambda: asyncio.run_coroutine_threadsafe(websocket.close(code=1008), loop),
         )
-        if conn is None:
-            await websocket.send_text(
-                protocol.build("error", text="Already signed in elsewhere", message="Already signed in elsewhere").decode("utf-8").rstrip("\n")
-            )
-            await websocket.close(code=1008)
-            return
 
         print(f"[WS ACCEPT] {addr_str} -> {nickname}")
         contacts = db.get_contacts(user["id"])
@@ -136,6 +130,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             removed = hub.remove(conn.conn_id)
             if removed:
                 print(f"[WS DISCONNECT] {removed.nickname}")
+                netstats.record("close", f'reason="ws disconnect" ({removed.nickname})')
                 hub.notify_presence(removed.user_id, removed.nickname, False)
 
 
@@ -255,10 +250,13 @@ async def api_login(body: LoginBody, request: Request) -> JSONResponse:
 
 @app.post("/api/logout")
 async def api_logout(request: Request) -> JSONResponse:
-    """Delete the current session from SQLite and clear the session cookie."""
+    """Delete the current session from SQLite, close live WS/TCP connection, and clear cookie."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if token:
+        user = auth.get_user_from_token(token)
         db.delete_session(auth.hash_token(token))
+        if user is not None:
+            hub.disconnect_user(user["username"], reason="logout")
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return resp

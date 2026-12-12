@@ -218,6 +218,10 @@ def receive(
                     print(f"[KICKED] {msg.get('text', 'You were kicked by an admin')}")
                     _stop_client(client, stop_event, ready_event)
                     return
+                elif mtype == "signed_out_elsewhere":
+                    print(f"[SIGNED OUT] {msg.get('text', 'You were signed out because your account signed in on another device.')}")
+                    _stop_client(client, stop_event, ready_event)
+                    return
                 elif mtype == "error":
                     print(_format_message(msg))
                     if not ready_event.is_set():
