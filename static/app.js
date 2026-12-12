@@ -5,15 +5,25 @@
   ];
 
   // DOM refs
-  const joinScreen = document.getElementById("join-screen");
+  const authScreen = document.getElementById("auth-screen");
   const chatScreen = document.getElementById("chat-screen");
-  const joinForm = document.getElementById("join-form");
-  const nickInput = document.getElementById("nick-input");
-  const roomSelect = document.getElementById("room-select");
-  const adminField = document.getElementById("admin-field");
-  const adminInput = document.getElementById("admin-input");
-  const joinBtn = document.getElementById("join-btn");
-  const joinError = document.getElementById("join-error");
+  const tabLogin = document.getElementById("tab-login");
+  const tabRegister = document.getElementById("tab-register");
+  const loginForm = document.getElementById("login-form");
+  const loginUsername = document.getElementById("login-username");
+  const loginPassword = document.getElementById("login-password");
+  const loginTogglePw = document.getElementById("login-toggle-pw");
+  const loginError = document.getElementById("login-error");
+  const loginBtn = document.getElementById("login-btn");
+
+  const registerForm = document.getElementById("register-form");
+  const regUsername = document.getElementById("reg-username");
+  const regDisplay = document.getElementById("reg-display");
+  const regPassword = document.getElementById("reg-password");
+  const regTogglePw = document.getElementById("reg-toggle-pw");
+  const regError = document.getElementById("reg-error");
+  const regBtn = document.getElementById("reg-btn");
+
   const joinStatusLine = document.getElementById("join-status-line");
   const joinDot = document.getElementById("join-dot");
 
@@ -31,7 +41,7 @@
   const menuNetworkBtn = document.getElementById("menu-network-btn");
   const menuAdminLink = document.getElementById("menu-admin-link");
   const menuThemeBtn = document.getElementById("menu-theme-btn");
-  const menuLeaveBtn = document.getElementById("menu-leave-btn");
+  const menuLogoutBtn = document.getElementById("menu-logout-btn");
   const chatSearchInput = document.getElementById("chat-search-input");
   const onlineStrip = document.getElementById("online-strip");
   const chatListEl = document.getElementById("chat-list");
@@ -82,6 +92,7 @@
   let ws = null;
   let eventsWs = null;
   let myNick = "";
+  let myDisplayName = "";
   let isAdmin = false;
   let currentRoom = "general";
   let activeChat = { kind: "room", id: "general" }; // { kind: "room"|"dm", id: string }
@@ -95,6 +106,7 @@
 
   const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
   const roomOnlineUsers = [];
+  const displayNames = new Map();
   const chatStore = new Map(); // key ("room:general" | "dm:alice") -> { kind, id, messages:[], unread:0, preview:"", lastTs:0 }
   const typingTimers = new Map();
   const recentRawFrames = [];
@@ -214,7 +226,7 @@
     }
   }
 
-  // --- Join Screen ---
+  // --- Auth Screen ---
   async function refreshJoinStatus() {
     try {
       const resp = await fetch("/api/status");
@@ -224,30 +236,32 @@
       joinStatusLine.textContent = `Server online \u00B7 ${data.connected} people chatting`;
     } catch {
       joinDot.className = "status-dot offline";
-      joinStatusLine.textContent = "Server unreachable";
+      joinStatusLine.textContent = "Server unreachable. Retrying...";
     }
   }
 
-  nickInput.addEventListener("input", () => {
-    const val = nickInput.value.trim();
-    const adm = val.toLowerCase() === "admin";
-    adminField.hidden = !adm;
-    if (!adm) adminInput.value = "";
-  });
-
-  function showJoinError(msg) {
-    joinError.textContent = msg;
-    joinError.hidden = false;
+  function switchAuthTab(tab) {
+    const isLogin = tab === "login";
+    tabLogin.classList.toggle("active", isLogin);
+    tabRegister.classList.toggle("active", !isLogin);
+    tabLogin.setAttribute("aria-selected", String(isLogin));
+    tabRegister.setAttribute("aria-selected", String(!isLogin));
+    loginForm.hidden = !isLogin;
+    registerForm.hidden = isLogin;
+    loginError.hidden = true;
+    regError.hidden = true;
   }
 
-  function clearJoinError() {
-    joinError.textContent = "";
-    joinError.hidden = true;
+  function togglePasswordVisibility(inputEl, btnEl) {
+    const show = inputEl.type === "password";
+    inputEl.type = show ? "text" : "password";
+    btnEl.textContent = show ? "Hide" : "Show";
+    btnEl.setAttribute("aria-label", show ? "Hide password" : "Show password");
   }
 
-  function setJoinLoading(loading) {
-    joinBtn.disabled = loading;
-    joinBtn.textContent = loading ? "Joining..." : "Join";
+  function showAuthError(el, msg) {
+    el.textContent = msg;
+    el.hidden = false;
   }
 
   // --- Connection Status ---
@@ -289,7 +303,7 @@
 
       const nm = document.createElement("span");
       nm.className = "strip-name";
-      nm.textContent = u.nickname;
+      nm.textContent = u.display_name || u.nickname;
 
       btn.appendChild(av);
       btn.appendChild(nm);
@@ -349,7 +363,7 @@
 
       const nameEl = document.createElement("span");
       nameEl.className = "chat-row-name";
-      nameEl.textContent = item.kind === "room" ? `#${item.id}` : item.id;
+      nameEl.textContent = item.kind === "room" ? `#${item.id}` : (displayNames.get(item.id) || item.id);
       top.appendChild(nameEl);
 
       const timeEl = document.createElement("span");
@@ -472,8 +486,9 @@
       styleAvatar(convAvatar, activeChat.id, true);
       convTitle.textContent = `#${activeChat.id}`;
     } else {
-      styleAvatar(convAvatar, activeChat.id, false);
-      convTitle.textContent = activeChat.id;
+      const label = displayNames.get(activeChat.id) || activeChat.id;
+      styleAvatar(convAvatar, label, false);
+      convTitle.textContent = label;
     }
     updateConversationSubtitle();
   }
@@ -596,7 +611,7 @@
 
         const nameSpan = document.createElement("span");
         nameSpan.style.color = hashColor(m.sender);
-        nameSpan.textContent = m.sender;
+        nameSpan.textContent = displayNames.get(m.sender) || m.sender;
         senderRow.appendChild(nameSpan);
 
         if (m.transport === "TCP") {
@@ -966,11 +981,11 @@
 
   // --- WebSocket Connection ---
   function enterChatScreen() {
-    setJoinLoading(false);
-    joinScreen.hidden = true;
+    authScreen.hidden = true;
     chatScreen.hidden = false;
-    styleAvatar(meAvatar, myNick, false);
-    meName.textContent = myNick;
+    const shownName = myDisplayName || myNick;
+    styleAvatar(meAvatar, shownName, false);
+    meName.textContent = shownName;
     menuAdminLink.hidden = !isAdmin;
     setConnStatus("connected");
     updateConversationHeader();
@@ -980,8 +995,7 @@
     msgInput.focus();
   }
 
-  function exitToJoinScreen(reason) {
-    setJoinLoading(false);
+  function exitToAuthScreen(reason) {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -991,12 +1005,12 @@
       eventsWs = null;
     }
     chatScreen.hidden = true;
-    joinScreen.hidden = false;
+    authScreen.hidden = false;
     appShell.classList.remove("mobile-chat-open");
     chatStore.clear();
     roomOnlineUsers.length = 0;
     refreshJoinStatus();
-    if (reason) showJoinError(reason);
+    if (reason) showAuthError(loginError, reason);
   }
 
   function scheduleReconnect() {
@@ -1006,14 +1020,12 @@
     setConnStatus("reconnecting", `You are offline. Reconnecting in ${Math.round(delayMs / 1000)}s...`);
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      connectWebSocket(myNick, currentRoom, true);
+      connectWebSocket(true);
     }, delayMs);
   }
 
-  function connectWebSocket(nickname, room, isReconnect = false) {
-    clearJoinError();
+  function connectWebSocket(isReconnect = false) {
     if (!isReconnect) {
-      setJoinLoading(true);
       manualDisconnect = false;
       reconnectAttempts = 0;
     }
@@ -1024,7 +1036,6 @@
 
     socket.addEventListener("open", () => {
       reconnectAttempts = 0;
-      socket.send(JSON.stringify({ type: "nick", name: nickname, room }));
     });
 
     socket.addEventListener("message", (event) => {
@@ -1041,26 +1052,18 @@
         return;
       }
 
-      if (msg.type === "pass") {
-        socket.send(JSON.stringify({ type: "auth", password: adminInput.value }));
-      } else if (msg.type === "refuse") {
+      if (msg.type === "ban") {
         authRejected = true;
         manualDisconnect = true;
         socket.close();
-        exitToJoinScreen("Wrong admin password.");
-      } else if (msg.type === "ban") {
-        authRejected = true;
-        manualDisconnect = true;
-        socket.close();
-        exitToJoinScreen("You are banned from this chat");
+        exitToAuthScreen(msg.text || "This account is banned");
       } else if (msg.type === "kicked") {
         authRejected = true;
         manualDisconnect = true;
         socket.close();
-        exitToJoinScreen(msg.text || "You were kicked by an admin.");
+        exitToAuthScreen(msg.text || "You were kicked by an admin.");
       } else if (msg.type === "hello") {
-        currentRoom = msg.room || room;
-        isAdmin = myNick.toLowerCase() === "admin";
+        currentRoom = msg.room || "general";
         if (Array.isArray(msg.rooms)) {
           roomCounts.clear();
           for (const r of msg.rooms) roomCounts.set(r.room, r.count);
@@ -1068,6 +1071,9 @@
         if (Array.isArray(msg.users)) {
           roomOnlineUsers.length = 0;
           roomOnlineUsers.push(...msg.users);
+          for (const u of msg.users) {
+            if (u.display_name) displayNames.set(u.nickname, u.display_name);
+          }
         }
 
         const roomChat = ensureChat("room", currentRoom);
@@ -1150,6 +1156,9 @@
       } else if (msg.type === "users" && Array.isArray(msg.users)) {
         roomOnlineUsers.length = 0;
         roomOnlineUsers.push(...msg.users);
+        for (const u of msg.users) {
+          if (u.display_name) displayNames.set(u.nickname, u.display_name);
+        }
         if (Array.isArray(msg.rooms)) {
           roomCounts.clear();
           for (const r of msg.rooms) roomCounts.set(r.room, r.count);
@@ -1162,8 +1171,7 @@
         if (!joined || chatScreen.hidden) {
           authRejected = true;
           manualDisconnect = true;
-          setJoinLoading(false);
-          showJoinError(errText);
+          exitToAuthScreen(errText);
         } else {
           pushMessageToChat(activeChat.kind, activeChat.id, {
             kind: "system",
@@ -1175,39 +1183,93 @@
     });
 
     socket.addEventListener("close", () => {
-      if (authRejected || manualDisconnect) {
-        setJoinLoading(false);
-        return;
-      }
+      if (authRejected || manualDisconnect) return;
       if (!joined) {
-        setJoinLoading(false);
-        showJoinError("Can't reach the server. Retrying...");
+        exitToAuthScreen("Can't reach the server. Retrying...");
         return;
       }
       scheduleReconnect();
     });
   }
 
+  async function postJson(url, body) {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data.detail || "Request failed");
+    }
+    return data;
+  }
+
+  function startSession(user) {
+    myNick = user.username;
+    myDisplayName = user.display_name || user.username;
+    isAdmin = user.role === "admin";
+    displayNames.set(myNick, myDisplayName);
+    connectWebSocket(false);
+  }
+
+  async function checkAutoLogin() {
+    try {
+      const resp = await fetch("/api/me");
+      if (resp.ok) {
+        const user = await resp.json();
+        startSession(user);
+        return;
+      }
+    } catch {
+      // fall through to auth screen
+    }
+    refreshJoinStatus();
+  }
+
   // --- Event Wiring ---
-  joinForm.addEventListener("submit", (e) => {
+  tabLogin.addEventListener("click", () => switchAuthTab("login"));
+  tabRegister.addEventListener("click", () => switchAuthTab("register"));
+  loginTogglePw.addEventListener("click", () => togglePasswordVisibility(loginPassword, loginTogglePw));
+  regTogglePw.addEventListener("click", () => togglePasswordVisibility(regPassword, regTogglePw));
+
+  loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const raw = nickInput.value;
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      showJoinError("Use a short name, not an email");
-      return;
+    loginError.hidden = true;
+    loginBtn.disabled = true;
+    loginBtn.textContent = "Logging in...";
+    try {
+      const user = await postJson("/api/login", {
+        username: loginUsername.value.trim(),
+        password: loginPassword.value,
+      });
+      startSession(user);
+    } catch (err) {
+      showAuthError(loginError, err.message || "Unable to log in");
+    } finally {
+      loginBtn.disabled = false;
+      loginBtn.textContent = "Log in";
     }
-    if (trimmed.includes("@") || trimmed.length < 2 || trimmed.length > 20) {
-      showJoinError(
-        trimmed.includes("@")
-          ? "Use a short name, not an email"
-          : "Name must be 2 to 20 characters."
-      );
-      return;
+  });
+
+  registerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    regError.hidden = true;
+    regBtn.disabled = true;
+    regBtn.textContent = "Creating account...";
+    try {
+      const user = await postJson("/api/register", {
+        username: regUsername.value.trim(),
+        display_name: regDisplay.value.trim() || null,
+        password: regPassword.value,
+      });
+      startSession(user);
+    } catch (err) {
+      showAuthError(regError, err.message || "Unable to create account");
+    } finally {
+      regBtn.disabled = false;
+      regBtn.textContent = "Create account";
     }
-    myNick = trimmed;
-    currentRoom = roomSelect.value || "general";
-    connectWebSocket(myNick, currentRoom);
   });
 
   leftMenuBtn.addEventListener("click", (e) => {
@@ -1226,14 +1288,19 @@
     cycleTheme();
   });
 
-  menuLeaveBtn.addEventListener("click", () => {
+  menuLogoutBtn.addEventListener("click", async () => {
     leftMenu.hidden = true;
     manualDisconnect = true;
+    try {
+      await fetch("/api/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
     if (ws) {
       ws.close();
       ws = null;
     }
-    exitToJoinScreen("");
+    exitToAuthScreen("");
   });
 
   chatSearchInput.addEventListener("input", renderChatList);
@@ -1295,5 +1362,5 @@
   });
 
   loadThemePreference();
-  refreshJoinStatus();
+  checkAutoLogin();
 })();

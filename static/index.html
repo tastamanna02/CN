@@ -10,8 +10,8 @@
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- Simplified Join Screen -->
-  <main id="join-screen" class="join-screen">
+  <!-- Auth Screen (Log in / Create account) -->
+  <main id="auth-screen" class="join-screen">
     <section class="join-card">
       <div class="join-header">
         <div class="join-brand">
@@ -22,29 +22,54 @@
         <p id="join-status-line" class="join-status-line">Server online &middot; 0 people chatting</p>
       </div>
 
-      <form id="join-form" class="join-form" novalidate>
+      <div class="auth-tabs" role="tablist">
+        <button id="tab-login" type="button" class="auth-tab active" role="tab" aria-selected="true">Log in</button>
+        <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">Create account</button>
+      </div>
+
+      <!-- Log in Form -->
+      <form id="login-form" class="join-form" novalidate>
         <div class="field">
-          <label for="nick-input">Your name</label>
-          <input id="nick-input" type="text" placeholder="2 to 20 characters" maxlength="20" required autocomplete="off" />
+          <label for="login-username">Username</label>
+          <input id="login-username" type="text" placeholder="Enter your username" maxlength="20" required autocomplete="username" />
         </div>
 
         <div class="field">
-          <label for="room-select">Room</label>
-          <select id="room-select">
-            <option value="general" selected>#general</option>
-            <option value="networking">#networking</option>
-            <option value="lab">#lab</option>
-          </select>
+          <label for="login-password">Password</label>
+          <div class="pass-wrap">
+            <input id="login-password" type="password" placeholder="Enter your password" required autocomplete="current-password" />
+            <button id="login-toggle-pw" type="button" class="pw-toggle" aria-label="Show password">Show</button>
+          </div>
         </div>
 
-        <div id="admin-field" class="field" hidden>
-          <label for="admin-input">Admin password</label>
-          <input id="admin-input" type="password" placeholder="Enter admin password" autocomplete="off" />
+        <p id="login-error" class="error-banner" role="alert" hidden></p>
+        <button id="login-btn" type="submit" class="btn-primary">Log in</button>
+      </form>
+
+      <!-- Create account Form -->
+      <form id="register-form" class="join-form" novalidate hidden>
+        <div class="field">
+          <label for="reg-username">Username</label>
+          <input id="reg-username" type="text" placeholder="e.g. alice_99" maxlength="20" required autocomplete="username" />
+          <span class="field-hint">3 to 20 letters, numbers or underscore</span>
         </div>
 
-        <p id="join-error" class="error-banner" role="alert" hidden></p>
+        <div class="field">
+          <label for="reg-display">Display name <span class="muted">(optional)</span></label>
+          <input id="reg-display" type="text" placeholder="How others see your name" maxlength="30" autocomplete="name" />
+        </div>
 
-        <button id="join-btn" type="submit" class="btn-primary">Join</button>
+        <div class="field">
+          <label for="reg-password">Password</label>
+          <div class="pass-wrap">
+            <input id="reg-password" type="password" placeholder="Create a password" required autocomplete="new-password" />
+            <button id="reg-toggle-pw" type="button" class="pw-toggle" aria-label="Show password">Show</button>
+          </div>
+          <span class="field-hint">At least 8 characters</span>
+        </div>
+
+        <p id="reg-error" class="error-banner" role="alert" hidden></p>
+        <button id="reg-btn" type="submit" class="btn-primary">Create account</button>
       </form>
     </section>
   </main>
@@ -89,7 +114,7 @@
               <button id="menu-network-btn" type="button" class="menu-item" role="menuitem">Network</button>
               <a id="menu-admin-link" href="/admin" target="_blank" class="menu-item" role="menuitem" hidden>Admin dashboard</a>
               <button id="menu-theme-btn" type="button" class="menu-item" role="menuitem">Theme: System</button>
-              <button id="menu-leave-btn" type="button" class="menu-item danger" role="menuitem">Leave chat</button>
+              <button id="menu-logout-btn" type="button" class="menu-item danger" role="menuitem">Log out</button>
             </div>
           </div>
         </header>
