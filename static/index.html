@@ -52,14 +52,16 @@
   <div id="chat-screen" class="chat-screen" hidden>
     <header class="topbar">
       <div class="topbar-left">
+        <button id="toggle-sidebar-btn" type="button" class="btn-secondary mobile-only" aria-label="Toggle rooms and users sidebar">Rooms</button>
         <span class="status-dot online"></span>
         <span class="brand-title">NetChat</span>
         <span id="me-badge" class="mono-badge"></span>
       </div>
       <div class="topbar-right">
-        <button id="enc-toggle-btn" type="button" class="btn-secondary" title="Toggle AES-256-GCM encryption">&#x1F512; AES-256-GCM</button>
+        <button id="enc-toggle-btn" type="button" class="btn-secondary" title="Toggle AES-256-GCM encryption" aria-label="Toggle AES-256-GCM encryption">LOCK: AES-256-GCM</button>
+        <button id="toggle-inspector-btn" type="button" class="btn-secondary mobile-only" aria-label="Toggle socket lifecycle panel">Inspector</button>
         <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin Dashboard</a>
-        <span id="conn-state" class="conn-pill">CONNECTED</span>
+        <span id="conn-state" class="conn-pill" role="status" aria-live="polite">CONNECTED</span>
         <button id="disconnect-btn" type="button" class="btn-secondary">Disconnect</button>
       </div>
     </header>
@@ -101,6 +103,7 @@
         </div>
 
         <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="typing-bar" class="typing-bar" hidden></div>
 
         <div id="file-progress" class="file-progress" hidden></div>
 

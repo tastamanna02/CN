@@ -556,6 +556,11 @@ class ChatHub:
                 conn.send(protocol.build("error", text=err, message=err))
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
+        elif msg_type == "typing":
+            self.broadcast(
+                conn.room,
+                protocol.build("typing", sender=conn.nickname, room=conn.room),
+            )
         elif msg_type == "pong":
             now = time.time()
             with self._lock:

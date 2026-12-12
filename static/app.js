@@ -7,7 +7,14 @@
   const nickInput = document.getElementById("nick-input");
   const roomInput = document.getElementById("room-input");
   const adminInput = document.getElementById("admin-input");
+  const joinBtn = document.getElementById("join-btn");
   const joinError = document.getElementById("join-error");
+
+  const toggleSidebarBtn = document.getElementById("toggle-sidebar-btn");
+  const toggleInspectorBtn = document.getElementById("toggle-inspector-btn");
+  const sidebarEl = document.querySelector(".sidebar");
+  const lifecyclePanelEl = document.querySelector(".lifecycle-panel");
+  const typingBar = document.getElementById("typing-bar");
 
   const meBadge = document.getElementById("me-badge");
   const encToggleBtn = document.getElementById("enc-toggle-btn");
@@ -53,7 +60,13 @@
   let aesKeyObj = null;
   let encryptionEnabled = false;
   let ackResolver = null;
+  let manualDisconnect = false;
+  let reconnectAttempts = 0;
+  let reconnectTimer = null;
+  let lastTypingSent = 0;
+  const typingTimers = new Map();
   const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
+  const unreadCounts = new Map();
   const dmPeers = new Set();
   const recentRawFrames = [];
 
@@ -101,11 +114,40 @@
 
   function updateEncButton() {
     if (encryptionEnabled && aesKeyObj) {
-      encToggleBtn.textContent = "\uD83D\uDD12 AES-256-GCM";
+      encToggleBtn.textContent = "LOCK: AES-256-GCM";
     } else if (window.location.protocol === "https:") {
-      encToggleBtn.textContent = "\uD83D\uDD12 TLS/WSS";
+      encToggleBtn.textContent = "LOCK: TLS/WSS";
     } else {
-      encToggleBtn.textContent = "\uD83D\uDD13 Plaintext";
+      encToggleBtn.textContent = "OPEN: Plaintext";
+    }
+  }
+
+  function setConnStatus(state, label) {
+    connState.className = "conn-pill";
+    if (state === "reconnecting") {
+      connState.classList.add("reconnecting");
+    } else if (state === "offline") {
+      connState.classList.add("offline");
+    }
+    connState.textContent = label;
+  }
+
+  function setJoinLoading(loading) {
+    joinBtn.disabled = loading;
+    joinBtn.textContent = loading ? "Connecting..." : "Connect to Hub";
+  }
+
+  function renderTypingBar() {
+    const users = Array.from(typingTimers.keys());
+    if (users.length === 0) {
+      typingBar.hidden = true;
+      typingBar.textContent = "";
+    } else {
+      typingBar.hidden = false;
+      typingBar.textContent =
+        users.length === 1
+          ? `${users[0]} is typing...`
+          : `${users.join(", ")} are typing...`;
     }
   }
 
@@ -323,6 +365,9 @@
   }
 
   function appendChatMessage({ sender, kind, text, to, isPm = false, isAnnounce = false, ts = null, enc = false }) {
+    const emptyEl = messagesEl.querySelector(".empty-state");
+    if (emptyEl) emptyEl.remove();
+
     const row = document.createElement("div");
     if (isAnnounce) {
       row.className = "msg-row announce";
@@ -330,6 +375,9 @@
       row.className = "msg-row pm";
     } else {
       row.className = "msg-row";
+    }
+    if (sender === myNick && !isAnnounce) {
+      row.classList.add("own");
     }
 
     row.addEventListener("click", () => {
@@ -351,7 +399,7 @@
     if (isPm) {
       const lockTag = document.createElement("span");
       lockTag.className = "tag tag-lock";
-      lockTag.textContent = "\uD83D\uDD12 PM";
+      lockTag.textContent = "PM [LOCK]";
       meta.appendChild(lockTag);
     }
 
@@ -406,13 +454,28 @@
       nameSpan.textContent = `#${room}`;
       btn.appendChild(nameSpan);
 
+      const rightWrap = document.createElement("span");
+      rightWrap.style.display = "flex";
+      rightWrap.style.gap = "4px";
+
+      const unread = unreadCounts.get(room) || 0;
+      if (unread > 0) {
+        const unreadSpan = document.createElement("span");
+        unreadSpan.className = "unread-pill";
+        unreadSpan.textContent = String(unread);
+        rightWrap.appendChild(unreadSpan);
+      }
+
       const countSpan = document.createElement("span");
       countSpan.className = "count-pill";
       countSpan.textContent = String(count);
-      btn.appendChild(countSpan);
+      rightWrap.appendChild(countSpan);
+      btn.appendChild(rightWrap);
 
       btn.addEventListener("click", () => {
         activeDmUser = null;
+        unreadCounts.set(room, 0);
+        sidebarEl.classList.remove("open");
         updateHeader();
         if (room !== currentRoom && ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "join", room }));
@@ -499,11 +562,12 @@
   }
 
   function enterChatScreen() {
+    setJoinLoading(false);
     joinScreen.hidden = true;
     chatScreen.hidden = false;
     meBadge.textContent = `${myNick} [WS]`;
     adminLink.hidden = myNick.toLowerCase() !== "admin";
-    connState.textContent = "CONNECTED";
+    setConnStatus("connected", "CONNECTED");
     updateHeader();
     renderRooms();
     renderDms();
@@ -512,6 +576,11 @@
   }
 
   function exitToJoinScreen(reason) {
+    setJoinLoading(false);
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     if (eventsWs) {
       eventsWs.close();
       eventsWs = null;
@@ -523,19 +592,42 @@
     usersList.textContent = "";
     lifecycleEvents.textContent = "";
     dmPeers.clear();
+    unreadCounts.clear();
     activeDmUser = null;
     if (reason) {
       showJoinError(reason);
     }
   }
 
-  function connectWebSocket(nickname, room) {
+  function scheduleReconnect() {
+    if (manualDisconnect || !myNick) return;
+    if (!navigator.onLine) {
+      setConnStatus("offline", "OFFLINE");
+      return;
+    }
+    const delayMs = Math.min(16000, 1000 * Math.pow(2, reconnectAttempts));
+    reconnectAttempts++;
+    setConnStatus("reconnecting", `RECONNECTING (${Math.round(delayMs / 1000)}s)`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectWebSocket(myNick, currentRoom, true);
+    }, delayMs);
+  }
+
+  function connectWebSocket(nickname, room, isReconnect = false) {
     clearJoinError();
-    const socket = new WebSocket(buildWsUrl());
+    if (!isReconnect) {
+      setJoinLoading(true);
+      manualDisconnect = false;
+      reconnectAttempts = 0;
+    }
+    const socket = new WebSocket(buildWsUrl("/ws"));
     ws = socket;
-    let joined = false;
+    let joined = isReconnect;
+    let authRejected = false;
 
     socket.addEventListener("open", () => {
+      reconnectAttempts = 0;
       socket.send(JSON.stringify({ type: "nick", name: nickname, room }));
     });
 
@@ -573,34 +665,48 @@
       if (msg.type === "pass") {
         socket.send(JSON.stringify({ type: "auth", password: adminInput.value }));
       } else if (msg.type === "refuse") {
+        authRejected = true;
+        manualDisconnect = true;
         socket.close();
         exitToJoinScreen("Refused: invalid admin password.");
       } else if (msg.type === "ban") {
+        authRejected = true;
+        manualDisconnect = true;
         socket.close();
         exitToJoinScreen("You are banned from this server.");
       } else if (msg.type === "kicked") {
+        authRejected = true;
+        manualDisconnect = true;
         socket.close();
         exitToJoinScreen(msg.text || "You were kicked by an admin.");
       } else if (msg.type === "hello") {
         currentRoom = msg.room || room;
+        unreadCounts.set(currentRoom, 0);
         updateRoomCounts(msg.rooms);
-        if (!joined) {
+        if (!joined || chatScreen.hidden) {
           joined = true;
           enterChatScreen();
-          if (msg.pubkey && msg.encryption !== false) {
-            await setupAesKeyExchange(msg.pubkey);
-          } else {
-            encryptionEnabled = false;
-            updateEncButton();
-          }
         } else {
+          setConnStatus("connected", "CONNECTED");
           messagesEl.textContent = "";
           updateHeader();
           renderRooms();
           renderDms();
         }
-        if (Array.isArray(msg.history)) {
-          for (const h of msg.history) {
+        if (msg.pubkey && msg.encryption !== false) {
+          await setupAesKeyExchange(msg.pubkey);
+        } else {
+          encryptionEnabled = false;
+          updateEncButton();
+        }
+        const history = Array.isArray(msg.history) ? msg.history : [];
+        if (history.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = `No messages in #${currentRoom} yet. Say hello!`;
+          messagesEl.appendChild(empty);
+        } else {
+          for (const h of history) {
             appendChatMessage({
               sender: h.sender || "unknown",
               kind: "",
@@ -613,6 +719,18 @@
         if (Array.isArray(msg.users)) {
           renderUsers(msg.users);
         }
+      } else if (msg.type === "typing") {
+        if (msg.sender && msg.sender !== myNick) {
+          if (typingTimers.has(msg.sender)) {
+            clearTimeout(typingTimers.get(msg.sender));
+          }
+          const t = setTimeout(() => {
+            typingTimers.delete(msg.sender);
+            renderTypingBar();
+          }, 2500);
+          typingTimers.set(msg.sender, t);
+          renderTypingBar();
+        }
       } else if (msg.type === "chat") {
         let text = msg.text || "";
         if (msg.enc && aesKeyObj) {
@@ -624,6 +742,10 @@
           }
         } else {
           updateCryptoDemo(text, null);
+        }
+        if (activeDmUser) {
+          unreadCounts.set(currentRoom, (unreadCounts.get(currentRoom) || 0) + 1);
+          renderRooms();
         }
         appendChatMessage({
           sender: msg.sender || "unknown",
@@ -690,7 +812,10 @@
         renderUsers(msg.users);
       } else if (msg.type === "error") {
         const errText = msg.text || msg.message || "Unknown error";
-        if (!joined) {
+        if (!joined || chatScreen.hidden) {
+          authRejected = true;
+          manualDisconnect = true;
+          setJoinLoading(false);
           showJoinError(errText);
         } else {
           appendSystemMessage(`[ERROR] ${errText}`, true);
@@ -699,10 +824,17 @@
     });
 
     socket.addEventListener("close", () => {
-      connState.textContent = "DISCONNECTED";
-      if (joined) {
-        appendSystemMessage("* Disconnected from server.", true);
+      if (authRejected || manualDisconnect) {
+        setJoinLoading(false);
+        setConnStatus("offline", "DISCONNECTED");
+        return;
       }
+      if (!joined) {
+        setJoinLoading(false);
+        showJoinError("Unable to connect to server.");
+        return;
+      }
+      scheduleReconnect();
     });
   }
 
@@ -869,10 +1001,40 @@
   });
 
   disconnectBtn.addEventListener("click", () => {
+    manualDisconnect = true;
     if (ws) {
       ws.close();
       ws = null;
     }
     exitToJoinScreen("");
+  });
+
+  msgInput.addEventListener("input", () => {
+    const now = Date.now();
+    if (ws && ws.readyState === WebSocket.OPEN && !activeDmUser && now - lastTypingSent > 1500) {
+      lastTypingSent = now;
+      ws.send(JSON.stringify({ type: "typing" }));
+    }
+  });
+
+  toggleSidebarBtn.addEventListener("click", () => {
+    lifecyclePanelEl.classList.remove("open");
+    sidebarEl.classList.toggle("open");
+  });
+
+  toggleInspectorBtn.addEventListener("click", () => {
+    sidebarEl.classList.remove("open");
+    lifecyclePanelEl.classList.toggle("open");
+  });
+
+  window.addEventListener("offline", () => {
+    setConnStatus("offline", "OFFLINE");
+  });
+
+  window.addEventListener("online", () => {
+    if (!manualDisconnect && !chatScreen.hidden && (!ws || ws.readyState !== WebSocket.OPEN)) {
+      reconnectAttempts = 0;
+      scheduleReconnect();
+    }
   });
 })();
