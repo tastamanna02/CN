@@ -14,6 +14,16 @@
 
   let ws = null;
 
+  function applyTheme() {
+    let pref = "system";
+    try {
+      pref = localStorage.getItem("netchat_theme") || "system";
+    } catch {}
+    const dark = pref === "dark" || (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }
+  applyTheme();
+
   function buildAdminWsUrl() {
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${scheme}//${window.location.host}/ws/admin`;
@@ -85,14 +95,22 @@
         kickBtn.type = "button";
         kickBtn.className = "btn-small";
         kickBtn.textContent = "Kick";
-        kickBtn.addEventListener("click", () => sendAdminCmd("kick", c.nickname));
+        kickBtn.addEventListener("click", () => {
+          if (window.confirm(`Kick @${c.nickname} from the server?`)) {
+            sendAdminCmd("kick", c.nickname);
+          }
+        });
         tdAct.appendChild(kickBtn);
 
         const banBtn = document.createElement("button");
         banBtn.type = "button";
         banBtn.className = "btn-danger";
         banBtn.textContent = "Ban";
-        banBtn.addEventListener("click", () => sendAdminCmd("ban", c.nickname));
+        banBtn.addEventListener("click", () => {
+          if (window.confirm(`Ban @${c.nickname}? They will not be able to log in again.`)) {
+            sendAdminCmd("ban", c.nickname);
+          }
+        });
         tdAct.appendChild(banBtn);
       } else {
         tdAct.className = "mono-cell muted";
