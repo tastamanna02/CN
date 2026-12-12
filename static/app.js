@@ -10,8 +10,17 @@
   const joinError = document.getElementById("join-error");
 
   const meBadge = document.getElementById("me-badge");
+  const adminLink = document.getElementById("admin-link");
   const connState = document.getElementById("conn-state");
   const disconnectBtn = document.getElementById("disconnect-btn");
+
+  const tileBacklog = document.getElementById("tile-backlog");
+  const tileEncoding = document.getElementById("tile-encoding");
+  const tileThreads = document.getElementById("tile-threads");
+  const tilePort = document.getElementById("tile-port");
+  const protoToggleBtn = document.getElementById("proto-toggle-btn");
+  const protoViewer = document.getElementById("proto-viewer");
+  const lifecycleEvents = document.getElementById("lifecycle-events");
 
   const roomsList = document.getElementById("rooms-list");
   const roomForm = document.getElementById("room-form");
@@ -28,15 +37,109 @@
   const msgInput = document.getElementById("msg-input");
 
   let ws = null;
+  let eventsWs = null;
   let myNick = "";
   let currentRoom = "general";
   let activeDmUser = null;
   const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
   const dmPeers = new Set();
+  const recentRawFrames = [];
 
-  function buildWsUrl() {
+  function buildWsUrl(path = "/ws") {
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${scheme}//${window.location.host}/ws`;
+    return `${scheme}//${window.location.host}${path}`;
+  }
+
+  function recordRawFrame(dir, rawJson) {
+    recentRawFrames.push(`${dir} ${rawJson}`);
+    if (recentRawFrames.length > 50) {
+      recentRawFrames.shift();
+    }
+    if (!protoViewer.hidden) {
+      renderProtoViewer();
+    }
+  }
+
+  function renderProtoViewer() {
+    protoViewer.textContent = "";
+    for (const line of recentRawFrames) {
+      const div = document.createElement("div");
+      div.className = "proto-line";
+      div.textContent = line;
+      protoViewer.appendChild(div);
+    }
+    protoViewer.scrollTop = protoViewer.scrollHeight;
+  }
+
+  function updateMetaTiles(meta) {
+    if (!meta) return;
+    tileBacklog.textContent = String(meta.backlog ?? "-");
+    tileEncoding.textContent = String(meta.encoding ?? "UTF-8");
+    tileThreads.textContent = String(meta.threads ?? "-");
+    tilePort.textContent = String(meta.port ?? "-");
+  }
+
+  function appendLifecycleEvent(ev) {
+    const row = document.createElement("div");
+    row.className = "ev-row";
+
+    const head = document.createElement("div");
+    head.className = "ev-head";
+
+    const num = document.createElement("span");
+    num.className = "ev-num";
+    num.textContent = ev.num || "00";
+    head.appendChild(num);
+
+    const step = document.createElement("span");
+    step.className = "ev-step";
+    step.textContent = `${ev.step}()`;
+    head.appendChild(step);
+
+    const time = document.createElement("span");
+    time.className = "msg-time";
+    time.textContent = formatTime(ev.ts);
+    head.appendChild(time);
+
+    const detail = document.createElement("div");
+    detail.className = "ev-detail";
+    detail.textContent = ev.detail || "";
+
+    row.appendChild(head);
+    row.appendChild(detail);
+    lifecycleEvents.appendChild(row);
+    while (lifecycleEvents.children.length > 200) {
+      lifecycleEvents.removeChild(lifecycleEvents.firstChild);
+    }
+    lifecycleEvents.scrollTop = lifecycleEvents.scrollHeight;
+  }
+
+  function connectEventsSocket() {
+    if (eventsWs) {
+      eventsWs.close();
+      eventsWs = null;
+    }
+    const sock = new WebSocket(buildWsUrl("/ws/events"));
+    eventsWs = sock;
+    sock.addEventListener("message", (event) => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (data.meta) {
+        updateMetaTiles(data.meta);
+      }
+      if (data.type === "init" && Array.isArray(data.events)) {
+        lifecycleEvents.textContent = "";
+        for (const ev of data.events) {
+          appendLifecycleEvent(ev);
+        }
+      } else if (data.type === "event" && data.event) {
+        appendLifecycleEvent(data.event);
+      }
+    });
   }
 
   function showJoinError(message) {
@@ -234,18 +337,26 @@
     joinScreen.hidden = true;
     chatScreen.hidden = false;
     meBadge.textContent = `${myNick} [WS]`;
+    adminLink.hidden = myNick.toLowerCase() !== "admin";
     connState.textContent = "CONNECTED";
     updateHeader();
     renderRooms();
     renderDms();
+    connectEventsSocket();
     msgInput.focus();
   }
 
   function exitToJoinScreen(reason) {
+    if (eventsWs) {
+      eventsWs.close();
+      eventsWs = null;
+    }
+    adminLink.hidden = true;
     chatScreen.hidden = true;
     joinScreen.hidden = false;
     messagesEl.textContent = "";
     usersList.textContent = "";
+    lifecycleEvents.textContent = "";
     dmPeers.clear();
     activeDmUser = null;
     if (reason) {
@@ -264,10 +375,18 @@
     });
 
     socket.addEventListener("message", (event) => {
+      recordRawFrame("RX", event.data);
       let msg;
       try {
         msg = JSON.parse(event.data);
       } catch {
+        return;
+      }
+
+      if (msg.type === "ping") {
+        const pong = JSON.stringify({ type: "pong", ts: msg.ts });
+        socket.send(pong);
+        recordRawFrame("TX", pong);
         return;
       }
 
@@ -399,8 +518,17 @@
     const payload = activeDmUser
       ? { type: "chat", to: activeDmUser, text }
       : { type: "chat", text };
-    ws.send(JSON.stringify(payload));
+    const raw = JSON.stringify(payload);
+    ws.send(raw);
+    recordRawFrame("TX", raw);
     msgInput.value = "";
+  });
+
+  protoToggleBtn.addEventListener("click", () => {
+    protoViewer.hidden = !protoViewer.hidden;
+    if (!protoViewer.hidden) {
+      renderProtoViewer();
+    }
   });
 
   disconnectBtn.addEventListener("click", () => {

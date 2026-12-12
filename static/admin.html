@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetChat — Admin Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="admin-body">
+  <main id="admin-auth-screen" class="join-screen">
+    <section class="join-card">
+      <div class="brand-row">
+        <span class="status-dot"></span>
+        <h1>NetChat Admin</h1>
+        <span class="mono-badge">RESTRICTED</span>
+      </div>
+      <p class="join-desc">
+        Enter the server <code>ADMIN_PASSWORD</code> to view live connection telemetry,
+        moderate users, and inspect socket logs.
+      </p>
+      <form id="admin-auth-form" class="join-form">
+        <div class="field">
+          <label for="admin-pass-input">Admin Password</label>
+          <input id="admin-pass-input" type="password" required autocomplete="off" />
+        </div>
+        <p id="admin-auth-error" class="error-banner" hidden></p>
+        <button type="submit" class="btn-primary">Authenticate</button>
+      </form>
+    </section>
+  </main>
+
+  <div id="admin-dash" class="admin-dash" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="status-dot"></span>
+        <span class="brand-title">NetChat Admin Dashboard</span>
+        <span class="mono-badge">LIVE 1s</span>
+      </div>
+      <div class="topbar-right">
+        <a href="/" class="btn-secondary link-btn">Back to Chat</a>
+      </div>
+    </header>
+
+    <section class="stats-cards">
+      <div class="stat-card">
+        <span class="tile-label">CONNECTIONS</span>
+        <span id="stat-conns" class="stat-val">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="tile-label">BYTES IN</span>
+        <span id="stat-in" class="stat-val">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="tile-label">BYTES OUT</span>
+        <span id="stat-out" class="stat-val">0</span>
+      </div>
+      <div class="stat-card">
+        <span class="tile-label">AVG LATENCY</span>
+        <span id="stat-lat" class="stat-val">0 ms</span>
+      </div>
+    </section>
+
+    <section class="admin-panel">
+      <h2>Active Connections</h2>
+      <div class="table-wrap">
+        <table class="conn-table">
+          <thead>
+            <tr>
+              <th>Nickname</th>
+              <th>Type</th>
+              <th>Remote ip:port</th>
+              <th>Connected</th>
+              <th>In / Out</th>
+              <th>Latency</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="conn-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="admin-bottom-grid">
+      <section class="admin-panel">
+        <h2>Banned Names</h2>
+        <ul id="bans-list" class="bans-list"></ul>
+      </section>
+
+      <section class="admin-panel">
+        <h2>Server Log</h2>
+        <div id="server-log" class="server-log"></div>
+      </section>
+    </div>
+  </div>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

@@ -101,3 +101,14 @@ def is_banned(name: str) -> bool:
                 "SELECT 1 FROM bans WHERE name = ? LIMIT 1", (normalized,)
             )
             return cur.fetchone() is not None
+
+
+def list_bans() -> list[dict]:
+    """Return all banned nicknames and timestamps, newest first."""
+    with _db_lock:
+        with _connect() as conn:
+            cur = conn.execute(
+                "SELECT name, banned_at FROM bans ORDER BY banned_at DESC"
+            )
+            rows = cur.fetchall()
+    return [{"name": r[0], "banned_at": r[1]} for r in rows]

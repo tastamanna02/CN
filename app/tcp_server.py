@@ -4,7 +4,7 @@ import hmac
 import socket
 import threading
 
-from app import db, protocol
+from app import db, netstats, protocol
 from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT
 from app.hub import Connection, hub
 from app.protocol import LineReader, ProtocolError
@@ -31,6 +31,8 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
             if not data:
                 raise ConnectionResetError("Client disconnected")
             conn.bytes_in += len(data)
+            preview = data.decode("utf-8", errors="replace").replace("\n", "\\n")[:60]
+            netstats.record("recv", f"{len(data)} bytes from {conn.nickname}: {preview}")
 
             for line in reader.feed(data):
                 try:
@@ -49,6 +51,7 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
             pass
         if removed:
             print(f"[DISCONNECT] {removed.nickname} left {removed.room}")
+            netstats.record("close", f'reason="client disconnect" ({removed.nickname})')
             hub.broadcast(
                 removed.room,
                 protocol.build(
@@ -93,6 +96,7 @@ def receive(server: socket.socket) -> None:
             client, address = server.accept()
             addr_str = f"{address[0]}:{address[1]}"
             print(f"[ACCEPT] Connected with {addr_str}")
+            netstats.record("accept", f"from {addr_str}")
 
             # Send JSON nick prompt: {"type":"nick"}
             client.sendall(protocol.build("nick"))
@@ -197,14 +201,17 @@ def create_server_socket() -> socket.socket:
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     print("[SOCKET] Created AF_INET/SOCK_STREAM socket")
+    netstats.record("socket", "created (AF_INET, SOCK_STREAM)")
 
     # bind: attach the socket to the configured network interface and TCP port.
     server.bind((HOST, TCP_PORT))
     print(f"[BIND] Bound to {HOST}:{TCP_PORT}")
+    netstats.record("bind", f"{HOST}:{TCP_PORT}")
 
     # listen: mark the socket as passive with a pending connection backlog.
     server.listen(TCP_BACKLOG)
     print(f"[LISTEN] Listening with backlog={TCP_BACKLOG}")
+    netstats.record("listen", f"backlog={TCP_BACKLOG}")
     return server
 
 

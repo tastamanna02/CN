@@ -112,6 +112,8 @@ def receive(
                         print(f"[history] {h.get('sender', '')}: {h.get('text', '')}")
                     print(_format_message(msg))
                     ready_event.set()
+                elif mtype == "ping":
+                    client.sendall(protocol.build("pong", ts=msg.get("ts")))
                 elif mtype == "users":
                     pass
                 else:

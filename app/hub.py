@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from app import db, protocol
+from app import db, netstats, protocol
 
 
 @dataclass
@@ -22,6 +22,9 @@ class Connection:
     is_admin: bool = False
     close: Callable[[], None] = field(default=lambda: None)
     connected_at: float = field(default_factory=time.time)
+    last_pong: float = field(default_factory=time.time)
+    last_ping_sent: float | None = None
+    latency_ms: float | None = None
     bytes_in: int = 0
     bytes_out: int = 0
 
@@ -84,14 +87,19 @@ class ChatHub:
         with self._lock:
             targets = [c for c in self.connections.values() if c.room == room]
 
+        sent_count = 0
         for conn in targets:
             try:
                 conn.send(payload)
                 with self._lock:
                     conn.bytes_out += len(payload)
+                sent_count += 1
             except Exception:
                 # Broken connections are cleaned up by their own handler thread.
                 pass
+
+        if sent_count > 0:
+            netstats.record("send", f"{len(payload)} bytes to {sent_count} clients (#{room})")
 
     def broadcast_all(self, msg: bytes | dict[str, Any]) -> None:
         """Send a framed message to every connected client across all rooms (one-to-many)."""
@@ -404,8 +412,99 @@ class ChatHub:
             self.switch_room(conn, new_room)
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
+        elif msg_type == "pong":
+            now = time.time()
+            with self._lock:
+                conn.last_pong = now
+                if conn.last_ping_sent is not None:
+                    conn.latency_ms = round((now - conn.last_ping_sent) * 1000.0, 1)
         else:
             conn.send(protocol.build("error", message=f"Unsupported message type: {msg_type}"))
+
+    def stats_snapshot(self) -> dict[str, Any]:
+        """Return live hub connection metrics for the admin dashboard."""
+        with self._lock:
+            conns = [
+                {
+                    "conn_id": c.conn_id,
+                    "nickname": c.nickname,
+                    "kind": c.kind,
+                    "room": c.room,
+                    "remote_addr": c.remote_addr,
+                    "connected_at": c.connected_at,
+                    "bytes_in": c.bytes_in,
+                    "bytes_out": c.bytes_out,
+                    "latency_ms": c.latency_ms,
+                    "is_admin": c.is_admin,
+                }
+                for c in self.connections.values()
+            ]
+        total_in = sum(c["bytes_in"] for c in conns)
+        total_out = sum(c["bytes_out"] for c in conns)
+        latencies = [c["latency_ms"] for c in conns if c["latency_ms"] is not None]
+        avg_lat = round(sum(latencies) / len(latencies), 1) if latencies else 0.0
+        return {
+            "total_connections": len(conns),
+            "total_bytes_in": total_in,
+            "total_bytes_out": total_out,
+            "avg_latency_ms": avg_lat,
+            "connections": sorted(conns, key=lambda c: c["nickname"].lower()),
+        }
+
+    def heartbeat_tick(self, timeout_sec: float = 30.0) -> None:
+        """Send ping to all clients and drop any that missed pong past timeout_sec."""
+        now = time.time()
+        with self._lock:
+            all_conns = list(self.connections.values())
+
+        timed_out: list[Connection] = []
+        ping_payload = protocol.build("ping", ts=now)
+
+        for conn in all_conns:
+            if now - conn.last_pong > timeout_sec:
+                timed_out.append(conn)
+                continue
+            try:
+                with self._lock:
+                    conn.last_ping_sent = now
+                conn.send(ping_payload)
+                with self._lock:
+                    conn.bytes_out += len(ping_payload)
+            except Exception:
+                timed_out.append(conn)
+
+        for conn in timed_out:
+            removed = self.remove(conn.conn_id)
+            if removed:
+                netstats.record("close", f'reason="ping timeout" ({removed.nickname})')
+                try:
+                    removed.close()
+                except Exception:
+                    pass
+                self.broadcast(
+                    removed.room,
+                    protocol.build(
+                        "leave",
+                        sender=removed.nickname,
+                        kind=removed.kind,
+                        room=removed.room,
+                        text=f"{removed.nickname} timed out",
+                    ),
+                )
+                self.broadcast_users(removed.room)
+
+    def start_heartbeat(
+        self, stop_event: threading.Event, interval_sec: float = 10.0, timeout_sec: float = 30.0
+    ) -> threading.Thread:
+        """Start the periodic heartbeat thread."""
+
+        def _loop() -> None:
+            while not stop_event.wait(interval_sec):
+                self.heartbeat_tick(timeout_sec=timeout_sec)
+
+        thread = threading.Thread(target=_loop, daemon=True)
+        thread.start()
+        return thread
 
 
 # Shared singleton hub used by both the TCP server and WebSocket server.

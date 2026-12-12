@@ -57,6 +57,7 @@
         <span id="me-badge" class="mono-badge"></span>
       </div>
       <div class="topbar-right">
+        <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin Dashboard</a>
         <span id="conn-state" class="conn-pill">CONNECTED</span>
         <button id="disconnect-btn" type="button" class="btn-secondary">Disconnect</button>
       </div>
@@ -107,18 +108,39 @@
         </form>
       </section>
 
-      <!-- Right Panel: Socket Lifecycle Placeholder -->
+      <!-- Right Panel: Socket Lifecycle + Protocol Viewer -->
       <aside class="lifecycle-panel">
         <div class="panel-header">
           <h2>Socket lifecycle</h2>
           <span class="mono-badge">LIVE</span>
         </div>
-        <div id="lifecycle-body" class="lifecycle-body">
-          <p class="muted">
-            Live socket state transitions, TCP/WS frame telemetry, and connection metrics
-            will appear here in the next phase.
-          </p>
+
+        <div class="tiles-grid">
+          <div class="tile">
+            <span class="tile-label">BACKLOG</span>
+            <span id="tile-backlog" class="tile-val">-</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">ENCODING</span>
+            <span id="tile-encoding" class="tile-val">UTF-8</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">THREADS</span>
+            <span id="tile-threads" class="tile-val">-</span>
+          </div>
+          <div class="tile">
+            <span class="tile-label">PORT</span>
+            <span id="tile-port" class="tile-val">-</span>
+          </div>
         </div>
+
+        <div class="proto-controls">
+          <button id="proto-toggle-btn" type="button" class="btn-small">Protocol viewer</button>
+        </div>
+
+        <div id="proto-viewer" class="proto-viewer" hidden></div>
+
+        <div id="lifecycle-events" class="lifecycle-events"></div>
       </aside>
     </div>
   </div>

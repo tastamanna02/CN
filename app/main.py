@@ -2,26 +2,32 @@
 
 import asyncio
 import hmac
+import json
+import threading
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, protocol, tcp_server
-from app.config import ADMIN_PASSWORD, HOST, WEB_PORT
+from app import db, netstats, protocol, tcp_server
+from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
 from app.hub import hub
 from app.protocol import ProtocolError
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize SQLite DB, start TCP server in background thread, and clean up on exit."""
+    """Initialize SQLite DB, start TCP server and heartbeat thread, clean up on exit."""
     db.init_db()
     server_socket, _tcp_thread = tcp_server.start_in_background()
+    stop_heartbeat = threading.Event()
+    hub.start_heartbeat(stop_heartbeat, interval_sec=10.0, timeout_sec=30.0)
     try:
         yield
     finally:
+        stop_heartbeat.set()
         try:
             server_socket.close()
         except OSError:
@@ -162,6 +168,106 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     ),
                 )
                 hub.broadcast_users(removed.room)
+
+
+def _lifecycle_meta() -> dict:
+    return {
+        "backlog": TCP_BACKLOG,
+        "encoding": "UTF-8",
+        "threads": threading.active_count(),
+        "port": TCP_PORT,
+    }
+
+
+@app.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket) -> None:
+    """Stream live socket lifecycle events to the browser's Socket lifecycle panel."""
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+
+    await websocket.send_text(
+        json.dumps(
+            {
+                "type": "init",
+                "events": netstats.recent_events(),
+                "meta": _lifecycle_meta(),
+            }
+        )
+    )
+
+    def _on_event(event: dict) -> None:
+        payload = json.dumps(
+            {"type": "event", "event": event, "meta": _lifecycle_meta()}
+        )
+        asyncio.run_coroutine_threadsafe(websocket.send_text(payload), loop)
+
+    netstats.subscribe(_on_event)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        netstats.unsubscribe(_on_event)
+
+
+@app.get("/admin")
+async def admin_page() -> FileResponse:
+    """Serve the admin dashboard HTML page (data endpoints enforce admin auth)."""
+    return FileResponse("static/admin.html")
+
+
+@app.websocket("/ws/admin")
+async def websocket_admin(websocket: WebSocket) -> None:
+    """Admin-only WebSocket streaming live hub metrics and handling kick/ban actions."""
+    await websocket.accept()
+    try:
+        raw_auth = await websocket.receive_text()
+        auth_msg = protocol.parse(raw_auth)
+        password = str(auth_msg.get("password", ""))
+        if auth_msg.get("type") != "auth" or not hmac.compare_digest(password, ADMIN_PASSWORD):
+            await websocket.send_text(json.dumps({"type": "refuse"}))
+            await websocket.close(code=1008)
+            return
+
+        async def send_snapshot() -> None:
+            payload = {
+                "type": "snapshot",
+                "stats": hub.stats_snapshot(),
+                "bans": db.list_bans(),
+                "events": netstats.recent_events()[-50:],
+            }
+            await websocket.send_text(json.dumps(payload))
+
+        await send_snapshot()
+
+        async def _receive_actions() -> None:
+            while True:
+                raw = await websocket.receive_text()
+                msg = protocol.parse(raw)
+                if msg.get("type") == "cmd":
+                    cmd = str(msg.get("cmd", "")).lower()
+                    target = str(msg.get("target", "")).strip()
+                    if cmd == "kick" and target:
+                        hub.kick_user(target)
+                    elif cmd == "ban" and target:
+                        db.add_ban(target)
+                        hub.kick_user(
+                            target,
+                            reason="You were banned by an admin",
+                            broadcast_text=f"{target} was banned by an admin",
+                        )
+                    await send_snapshot()
+
+        recv_task = asyncio.create_task(_receive_actions())
+        try:
+            while not recv_task.done():
+                await asyncio.sleep(1.0)
+                await send_snapshot()
+        finally:
+            recv_task.cancel()
+    except (WebSocketDisconnect, ProtocolError):
+        pass
 
 
 # Mount static frontend after /ws so WebSocket routing takes precedence.
