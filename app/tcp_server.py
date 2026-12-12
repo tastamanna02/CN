@@ -4,7 +4,7 @@ import hmac
 import socket
 import threading
 
-from app import db, netstats, protocol
+from app import config, crypto, db, netstats, protocol
 from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT
 from app.hub import Connection, hub
 from app.protocol import LineReader, ProtocolError
@@ -159,6 +159,8 @@ def receive(server: socket.socket) -> None:
                 users=hub.online_user_details(conn.room),
                 rooms=hub.room_counts(),
                 history=db.get_recent_messages(conn.room, 50),
+                pubkey=crypto.get_public_pem(),
+                encryption=config.ENABLE_ENCRYPTION,
             )
             conn.send(welcome)
 

@@ -31,3 +31,9 @@ if not ADMIN_PASSWORD:
 MAX_MESSAGE_LEN: int = _get_int("MAX_MESSAGE_LEN", 500)
 MAX_FILE_MB: int = _get_int("MAX_FILE_MB", 5)
 RATE_LIMIT_PER_SEC: int = _get_int("RATE_LIMIT_PER_SEC", 5)
+ENABLE_ENCRYPTION: bool = os.getenv("ENABLE_ENCRYPTION", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)

@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from app import db, netstats, protocol
+from app import config, crypto, db, netstats, protocol
 
 
 @dataclass
@@ -27,6 +27,8 @@ class Connection:
     latency_ms: float | None = None
     bytes_in: int = 0
     bytes_out: int = 0
+    aes_key: bytes | None = None
+    encryption_enabled: bool = field(default_factory=lambda: config.ENABLE_ENCRYPTION)
 
 
 class ChatHub:
@@ -268,6 +270,36 @@ class ChatHub:
         )
         self.broadcast_users(target_room)
 
+    def _build_chat_for_recipient(
+        self, target: Connection, msg_type: str, text: str, **fields: Any
+    ) -> bytes:
+        """Build a chat/pm frame encrypted with target's AES-GCM key if enabled."""
+        if target.encryption_enabled and target.aes_key is not None:
+            enc = crypto.encrypt_aes_gcm(target.aes_key, text)
+            return protocol.build(msg_type, enc=True, nonce=enc["nonce"], ct=enc["ct"], **fields)
+        return protocol.build(msg_type, enc=False, text=text, **fields)
+
+    def broadcast_chat(self, room: str, text: str, **fields: Any) -> None:
+        """Broadcast a chat message to room, encrypting per-client when AES key is active."""
+        with self._lock:
+            targets = [c for c in self.connections.values() if c.room == room]
+
+        sent_count = 0
+        last_len = 0
+        for conn in targets:
+            payload = self._build_chat_for_recipient(conn, "chat", text, room=room, **fields)
+            last_len = len(payload)
+            try:
+                conn.send(payload)
+                with self._lock:
+                    conn.bytes_out += last_len
+                sent_count += 1
+            except Exception:
+                pass
+
+        if sent_count > 0:
+            netstats.record("send", f"{last_len} bytes to {sent_count} clients (#{room})")
+
     def send_private_message(self, conn: Connection, recipient: str, text: str) -> None:
         """Deliver a one-to-one private message ({type:'pm'}) to target and sender."""
         target_name = recipient.strip()
@@ -276,20 +308,34 @@ class ChatHub:
             conn.send(protocol.build("error", text=err, message=err))
             return
 
-        pm_payload = protocol.build(
-            "pm",
-            sender=conn.nickname,
-            kind=conn.kind,
-            to=target_name,
-            text=text,
-            ts=time.time(),
-        )
-        if self.send_to(target_name, pm_payload):
-            if target_name.lower() != conn.nickname.lower():
-                conn.send(pm_payload)
-        else:
+        with self._lock:
+            target = next(
+                (c for c in self.connections.values() if c.nickname.lower() == target_name.lower()),
+                None,
+            )
+        if target is None:
             err = f"User '{target_name}' is not online."
             conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        ts = time.time()
+        try:
+            payload_target = self._build_chat_for_recipient(
+                target, "pm", text, sender=conn.nickname, kind=conn.kind, to=target.nickname, ts=ts
+            )
+            target.send(payload_target)
+            with self._lock:
+                target.bytes_out += len(payload_target)
+        except Exception:
+            pass
+
+        if target.conn_id != conn.conn_id:
+            payload_sender = self._build_chat_for_recipient(
+                conn, "pm", text, sender=conn.nickname, kind=conn.kind, to=target.nickname, ts=ts
+            )
+            conn.send(payload_sender)
+            with self._lock:
+                conn.bytes_out += len(payload_sender)
 
     def _handle_command(self, conn: Connection, raw_cmd: str) -> None:
         """Parse and execute slash commands strictly on the server."""
@@ -374,8 +420,46 @@ class ChatHub:
         """Handle a parsed protocol message from either a TCP or WebSocket client."""
         msg_type = msg["type"]
 
+        if msg_type == "key":
+            enc_key = str(msg.get("enc_key", "")).strip()
+            if not enc_key:
+                conn.send(protocol.build("error", text="Missing enc_key.", message="Missing enc_key."))
+                return
+            try:
+                aes_key = crypto.decrypt_session_key(enc_key)
+                if len(aes_key) != 32:
+                    raise ValueError("AES key must be 32 bytes.")
+                with self._lock:
+                    conn.aes_key = aes_key
+                conn.send(protocol.build("key_ack", enabled=conn.encryption_enabled))
+            except Exception as exc:
+                err = f"Key exchange failed: {exc}"
+                conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        if msg_type == "enc_toggle":
+            enabled = bool(msg.get("enabled", True))
+            with self._lock:
+                conn.encryption_enabled = enabled
+            conn.send(protocol.build("key_ack", enabled=enabled))
+            return
+
         if msg_type == "chat":
-            text = str(msg.get("text", "")).strip()
+            if msg.get("enc"):
+                if conn.aes_key is None:
+                    err = "Encrypted message received before key exchange."
+                    conn.send(protocol.build("error", text=err, message=err))
+                    return
+                try:
+                    text = crypto.decrypt_aes_gcm(
+                        conn.aes_key, str(msg.get("nonce", "")), str(msg.get("ct", ""))
+                    ).strip()
+                except Exception:
+                    err = "AES-GCM decryption failed."
+                    conn.send(protocol.build("error", text=err, message=err))
+                    return
+            else:
+                text = str(msg.get("text", "")).strip()
             if not text:
                 return
             if text.startswith("/"):
@@ -387,16 +471,12 @@ class ChatHub:
             else:
                 ts = time.time()
                 db.save_message(conn.room, conn.nickname, text, ts)
-                self.broadcast(
+                self.broadcast_chat(
                     conn.room,
-                    protocol.build(
-                        "chat",
-                        sender=conn.nickname,
-                        kind=conn.kind,
-                        room=conn.room,
-                        text=text,
-                        ts=ts,
-                    ),
+                    text,
+                    sender=conn.nickname,
+                    kind=conn.kind,
+                    ts=ts,
                 )
         elif msg_type == "pm":
             target_user = str(msg.get("to", "")).strip()

@@ -11,7 +11,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import db, netstats, protocol, tcp_server
+from app import config, crypto, db, netstats, protocol, tcp_server
 from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
 from app.hub import hub
 from app.protocol import ProtocolError
@@ -126,6 +126,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 users=hub.online_user_details(conn.room),
                 rooms=hub.room_counts(),
                 history=db.get_recent_messages(conn.room, 50),
+                pubkey=crypto.get_public_pem(),
+                encryption=config.ENABLE_ENCRYPTION,
             )
         )
         hub.broadcast(

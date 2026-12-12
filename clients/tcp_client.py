@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 # Ensure repo root is on sys.path when invoked as `python clients/tcp_client.py`.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import protocol
+from app import crypto, protocol
 from app.protocol import LineReader, ProtocolError
 
 load_dotenv()
@@ -64,13 +64,23 @@ def _stop_client(
         pass
 
 
+class ClientState:
+    """Shared client session state across receive and write threads."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.aes_key: bytes | None = None
+        self.encryption_enabled: bool = False
+
+
 def receive(
     client: socket.socket,
     nickname: str,
     stop_event: threading.Event,
     ready_event: threading.Event,
+    state: ClientState,
 ) -> None:
-    """Receive loop: handle handshake/auth, incoming chat, and refuse/ban/kicked."""
+    """Receive loop: handle handshake/auth, key exchange, incoming chat, and refuse/ban/kicked."""
     reader = LineReader()
     while not stop_event.is_set():
         try:
@@ -108,15 +118,34 @@ def receive(
                     _stop_client(client, stop_event, ready_event)
                     return
                 elif mtype == "hello":
+                    pubkey = msg.get("pubkey")
+                    enc_on = bool(msg.get("encryption", False))
+                    if pubkey and enc_on and state.aes_key is None:
+                        aes_key = crypto.generate_aes_key()
+                        enc_key = crypto.encrypt_session_key(pubkey, aes_key)
+                        with state.lock:
+                            state.aes_key = aes_key
+                            state.encryption_enabled = True
+                        client.sendall(protocol.build("key", enc_key=enc_key))
                     for h in msg.get("history", []):
                         print(f"[history] {h.get('sender', '')}: {h.get('text', '')}")
                     print(_format_message(msg))
                     ready_event.set()
+                elif mtype == "key_ack":
+                    with state.lock:
+                        state.encryption_enabled = bool(msg.get("enabled", True))
                 elif mtype == "ping":
                     client.sendall(protocol.build("pong", ts=msg.get("ts")))
                 elif mtype == "users":
                     pass
                 else:
+                    if msg.get("enc") and state.aes_key is not None:
+                        try:
+                            msg["text"] = crypto.decrypt_aes_gcm(
+                                state.aes_key, str(msg.get("nonce", "")), str(msg.get("ct", ""))
+                            )
+                        except Exception:
+                            msg["text"] = "<decryption error>"
                     print(_format_message(msg))
         except OSError:
             if not stop_event.is_set():
@@ -129,6 +158,7 @@ def write(
     client: socket.socket,
     stop_event: threading.Event,
     ready_event: threading.Event,
+    state: ClientState,
 ) -> None:
     """Write loop: wait until handshake finishes, then read input and send JSON."""
     ready_event.wait()
@@ -139,7 +169,29 @@ def write(
                 break
             if not text.strip():
                 continue
-            client.sendall(protocol.build("chat", text=text))
+            if text.strip().lower() == "/enc off":
+                with state.lock:
+                    state.encryption_enabled = False
+                client.sendall(protocol.build("enc_toggle", enabled=False))
+                print("* Encryption disabled")
+                continue
+            if text.strip().lower() == "/enc on":
+                with state.lock:
+                    if state.aes_key is not None:
+                        state.encryption_enabled = True
+                client.sendall(protocol.build("enc_toggle", enabled=True))
+                print("* Encryption enabled")
+                continue
+
+            with state.lock:
+                aes_key = state.aes_key
+                enc_on = state.encryption_enabled
+
+            if enc_on and aes_key is not None:
+                enc = crypto.encrypt_aes_gcm(aes_key, text)
+                client.sendall(protocol.build("chat", enc=True, nonce=enc["nonce"], ct=enc["ct"]))
+            else:
+                client.sendall(protocol.build("chat", text=text))
         except (EOFError, KeyboardInterrupt):
             _stop_client(client, stop_event, ready_event)
             break
@@ -160,15 +212,16 @@ def main() -> None:
 
     stop_event = threading.Event()
     ready_event = threading.Event()
+    state = ClientState()
 
     # threading: separate threads for non-blocking concurrent receive and send.
     receive_thread = threading.Thread(
-        target=receive, args=(client, nickname, stop_event, ready_event), daemon=True
+        target=receive, args=(client, nickname, stop_event, ready_event, state), daemon=True
     )
     receive_thread.start()
 
     write_thread = threading.Thread(
-        target=write, args=(client, stop_event, ready_event), daemon=True
+        target=write, args=(client, stop_event, ready_event, state), daemon=True
     )
     write_thread.start()
 
