@@ -2,186 +2,248 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NetChat — Real-time Chat on Raw TCP Sockets</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>NetChat</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- Screen 1: Split Join Layout -->
+  <!-- Simplified Join Screen -->
   <main id="join-screen" class="join-screen">
-    <div class="join-split">
-      <section class="join-info">
-        <div class="brand-row">
-          <span class="status-dot online"></span>
-          <span class="brand-name">NetChat</span>
-          <span class="mono-badge">WS + TCP:55555</span>
+    <section class="join-card">
+      <div class="join-header">
+        <div class="join-brand">
+          <span id="join-dot" class="status-dot"></span>
+          <h1>NetChat</h1>
         </div>
-        <h1 class="join-headline">Real-time chat, built on raw TCP sockets.</h1>
+        <p class="join-subtitle">Chat with anyone, from a browser or a terminal.</p>
+        <p id="join-status-line" class="join-status-line">Server online &middot; 0 people chatting</p>
+      </div>
 
-        <ul class="comm-models">
-          <li class="comm-row">
-            <span class="comm-label">One to one</span>
-            <span class="comm-desc">Direct private messages via <code>/msg</code> routed exclusively between two sockets.</span>
-          </li>
-          <li class="comm-row">
-            <span class="comm-label">One to many</span>
-            <span class="comm-desc">Server-verified admin announcements via <code>/announce</code> delivered to all rooms.</span>
-          </li>
-          <li class="comm-row">
-            <span class="comm-label">Many to many</span>
-            <span class="comm-desc">Shared rooms uniting browser WebSockets and terminal TCP clients in real time.</span>
-          </li>
-        </ul>
+      <form id="join-form" class="join-form" novalidate>
+        <div class="field">
+          <label for="nick-input">Your name</label>
+          <input id="nick-input" type="text" placeholder="2 to 20 characters" maxlength="20" required autocomplete="off" />
+        </div>
 
-        <p id="join-status-line" class="join-status-line">server online &middot; checking... &middot; 0 connected</p>
-      </section>
+        <div class="field">
+          <label for="room-select">Room</label>
+          <select id="room-select">
+            <option value="general" selected>#general</option>
+            <option value="networking">#networking</option>
+            <option value="lab">#lab</option>
+          </select>
+        </div>
 
-      <section class="join-card">
-        <form id="join-form" class="join-form">
-          <div class="field">
-            <label for="nick-input">Nickname</label>
-            <input id="nick-input" type="text" placeholder="e.g. alice or admin" maxlength="32" required autocomplete="off" />
-          </div>
+        <div id="admin-field" class="field" hidden>
+          <label for="admin-input">Admin password</label>
+          <input id="admin-input" type="password" placeholder="Enter admin password" autocomplete="off" />
+        </div>
 
-          <div class="field">
-            <label for="room-select">Room</label>
-            <select id="room-select">
-              <option value="general">#general</option>
-              <option value="networking">#networking</option>
-              <option value="lab">#lab</option>
-            </select>
-          </div>
+        <p id="join-error" class="error-banner" role="alert" hidden></p>
 
-          <div id="admin-field" class="field" hidden>
-            <label for="admin-input">Admin password</label>
-            <input id="admin-input" type="password" placeholder="Enter server ADMIN_PASSWORD" autocomplete="off" />
-          </div>
-
-          <p id="join-error" class="error-banner" role="alert" hidden></p>
-
-          <button id="join-btn" type="submit" class="btn-primary">Join chat</button>
-        </form>
-      </section>
-    </div>
+        <button id="join-btn" type="submit" class="btn-primary">Join</button>
+      </form>
+    </section>
   </main>
 
-  <!-- Screen 2: 3-Column Chat Layout -->
+  <!-- Main Two-Pane Chat Screen -->
   <div id="chat-screen" class="chat-screen" hidden>
-    <div class="workspace">
-      <!-- Left Sidebar (250px) -->
-      <aside class="sidebar">
-        <div class="sidebar-brand">
-          <span class="status-dot online"></span>
-          <span class="brand-title">NetChat</span>
-          <span id="conn-state" class="conn-pill" role="status" aria-live="polite">CONNECTED</span>
-        </div>
+    <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
+      <span class="status-dot reconnecting"></span>
+      <span id="offline-text">You are offline. Reconnecting...</span>
+    </div>
 
-        <section class="sidebar-section">
-          <h2>ROOMS <span class="muted-tag">many to many</span></h2>
-          <div id="rooms-list" class="nav-list"></div>
-          <form id="room-form" class="mini-form">
-            <label for="custom-room-input" class="sr-only">Join custom room</label>
-            <input id="custom-room-input" type="text" placeholder="Join room..." maxlength="32" autocomplete="off" />
-            <button type="submit" class="btn-small">Go</button>
-          </form>
-        </section>
-
-        <section class="sidebar-section">
-          <h2>DIRECT <span class="muted-tag">one to one</span></h2>
-          <div id="dm-list" class="nav-list">
-            <p class="empty-hint">Click an online user to DM</p>
+    <div id="app-shell" class="app-shell">
+      <!-- Left Pane (360px): Chat List -->
+      <aside class="left-pane" aria-label="Chats">
+        <header class="pane-header">
+          <div class="me-info">
+            <div id="me-avatar" class="avatar sm">?</div>
+            <div class="me-text">
+              <span id="me-name" class="me-name">-</span>
+              <span class="me-status">
+                <span id="me-dot" class="status-dot"></span>
+                <span id="me-status-text">online</span>
+              </span>
+            </div>
           </div>
-        </section>
 
-        <section class="sidebar-section grow">
-          <h2>ONLINE <span id="user-count" class="count-pill">0</span></h2>
-          <ul id="users-list" class="users-list"></ul>
-        </section>
+          <div class="header-actions">
+            <button id="new-chat-btn" type="button" class="icon-btn" aria-label="New chat" title="New chat">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"></path>
+              </svg>
+            </button>
+            <button id="left-menu-btn" type="button" class="icon-btn" aria-label="Menu" aria-haspopup="true" aria-expanded="false" title="Menu">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.5"></circle>
+                <circle cx="12" cy="12" r="1.5"></circle>
+                <circle cx="12" cy="19" r="1.5"></circle>
+              </svg>
+            </button>
 
-        <footer class="sidebar-footer">
-          <div id="footer-user" class="footer-user">connected as -</div>
-          <div class="footer-actions">
-            <span id="footer-latency" class="mono-muted">- ms</span>
-            <button id="disconnect-btn" type="button" class="btn-secondary">Leave</button>
-          </div>
-        </footer>
-      </aside>
-
-      <!-- Center Chat Column -->
-      <section class="chat-main">
-        <header class="chat-header">
-          <div class="chat-header-left">
-            <h1 id="active-target"># general</h1>
-            <div id="header-chips" class="header-chips"></div>
-          </div>
-          <div class="chat-header-right">
-            <button id="back-to-room-btn" type="button" class="btn-small" hidden>Back to Room</button>
-            <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin</a>
+            <div id="left-menu" class="dropdown-menu" role="menu" hidden>
+              <button id="menu-network-btn" type="button" class="menu-item" role="menuitem">Network</button>
+              <a id="menu-admin-link" href="/admin" target="_blank" class="menu-item" role="menuitem" hidden>Admin dashboard</a>
+              <button id="menu-theme-btn" type="button" class="menu-item" role="menuitem">Theme: System</button>
+              <button id="menu-leave-btn" type="button" class="menu-item danger" role="menuitem">Leave chat</button>
+            </div>
           </div>
         </header>
 
-        <div id="messages" class="messages" aria-live="polite"></div>
-        <div id="typing-bar" class="typing-bar" hidden></div>
-
-        <form id="composer-form" class="composer-wrap">
-          <div class="composer">
-            <button id="attach-placeholder-btn" type="button" class="btn-secondary" disabled title="File transfer (coming soon)" aria-label="Attach file (coming soon)">Attach (coming soon)</button>
-            <button id="enc-placeholder-btn" type="button" class="btn-secondary" disabled title="Encryption (coming soon)" aria-label="Encryption lock (coming soon)">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-              <span>Lock (coming soon)</span>
-            </button>
-            <label for="msg-input" class="sr-only">Message</label>
-            <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
-            <button type="submit" class="btn-primary">Send</button>
-          </div>
-          <div class="composer-hint">/msg name hi &middot; /join lab &middot; /kick name (admin only)</div>
-        </form>
-      </section>
-
-      <!-- Right Panel (330px): Socket Lifecycle -->
-      <aside class="lifecycle-panel">
-        <div class="panel-header">
-          <h2>Socket lifecycle</h2>
-          <span class="mono-badge">LIVE</span>
+        <div class="search-wrap">
+          <label for="chat-search-input" class="sr-only">Search chats</label>
+          <input id="chat-search-input" type="search" placeholder="Search rooms or people..." autocomplete="off" />
         </div>
 
-        <div id="lifecycle-events" class="lifecycle-events">
-          <p class="empty-hint">Waiting for socket events...</p>
-        </div>
+        <section class="online-strip-section" aria-label="Online now">
+          <div class="section-label">Online now</div>
+          <div id="online-strip" class="online-strip"></div>
+        </section>
 
-        <div class="tiles-grid">
-          <div class="tile">
-            <span class="tile-label">BACKLOG</span>
-            <span id="tile-backlog" class="tile-val">-</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">ENCODING</span>
-            <span id="tile-encoding" class="tile-val">UTF-8</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">THREADS</span>
-            <span id="tile-threads" class="tile-val">-</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">PORT</span>
-            <span id="tile-port" class="tile-val">-</span>
-          </div>
-        </div>
-
-        <div class="proto-controls">
-          <button id="proto-toggle-btn" type="button" class="btn-small">Protocol viewer</button>
-        </div>
-
-        <div id="proto-viewer" class="proto-viewer" hidden></div>
-
-        <div class="placeholder-card">
-          <div class="subpanel-title">Layer Map (coming soon)</div>
-          <p class="muted">OSI / TCP-IP layer inspection will be enabled in a later step.</p>
+        <div id="chat-list" class="chat-list" role="listbox" aria-label="Conversations">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
         </div>
       </aside>
+
+      <!-- Right Pane: Active Conversation -->
+      <main class="right-pane">
+        <header class="conv-header">
+          <div class="conv-header-left">
+            <button id="mobile-back-btn" type="button" class="icon-btn mobile-back-btn" aria-label="Back to chat list">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M19 12H5M12 19l-7-7 7-7"></path>
+              </svg>
+            </button>
+            <div id="conv-avatar" class="avatar sm">#</div>
+            <div class="conv-title-wrap">
+              <div id="conv-title" class="conv-title">#general</div>
+              <div id="conv-subtitle" class="conv-subtitle">0 online</div>
+            </div>
+          </div>
+
+          <button id="network-btn" type="button" class="network-btn" aria-label="Open Network drawer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            <span>Network</span>
+          </button>
+        </header>
+
+        <div id="messages-area" class="messages-area" aria-live="polite"></div>
+
+        <button id="scroll-bottom-btn" type="button" class="scroll-bottom-btn" hidden aria-label="Scroll to newest messages">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path d="M12 5v14M19 12l-7 7-7-7"></path>
+          </svg>
+          <span>New messages</span>
+        </button>
+
+        <div class="composer-area">
+          <div id="cmd-popup" class="cmd-popup" role="listbox" aria-label="Slash commands" hidden></div>
+          <form id="composer-form" class="composer-form">
+            <button id="paperclip-btn" type="button" class="icon-btn" hidden aria-label="Attach file">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+              </svg>
+            </button>
+            <div class="composer-pill">
+              <label for="msg-input" class="sr-only">Message</label>
+              <textarea id="msg-input" rows="1" placeholder="Type a message..."></textarea>
+            </div>
+            <button id="send-btn" type="submit" class="send-circle-btn" disabled aria-label="Send message">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Right Slide-Over Network Drawer (hidden by default) -->
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="network-drawer" class="network-drawer" aria-label="Network diagnostics" hidden>
+    <header class="drawer-header">
+      <div class="drawer-title-row">
+        <h2>Network</h2>
+        <span class="live-tag">LIVE</span>
+      </div>
+      <button id="drawer-close-btn" type="button" class="icon-btn" aria-label="Close Network drawer">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </header>
+
+    <div class="drawer-tabs" role="tablist">
+      <button id="tab-sockets" type="button" class="tab-btn active" role="tab" aria-selected="true">Sockets</button>
+      <button id="tab-protocol" type="button" class="tab-btn" role="tab" aria-selected="false">Protocol</button>
+      <button id="tab-layers" type="button" class="tab-btn" role="tab" aria-selected="false">Layers</button>
+    </div>
+
+    <div id="panel-sockets" class="drawer-body" role="tabpanel">
+      <div class="tiles-grid">
+        <div class="tile"><span class="tile-label">BACKLOG</span><span id="tile-backlog" class="tile-val">-</span></div>
+        <div class="tile"><span class="tile-label">ENCODING</span><span id="tile-encoding" class="tile-val">UTF-8</span></div>
+        <div class="tile"><span class="tile-label">THREADS</span><span id="tile-threads" class="tile-val">-</span></div>
+        <div class="tile"><span class="tile-label">PORT</span><span id="tile-port" class="tile-val">-</span></div>
+      </div>
+      <div id="events-list" class="events-list"></div>
+    </div>
+
+    <div id="panel-protocol" class="drawer-body" role="tabpanel" hidden>
+      <div id="proto-list" class="proto-list"></div>
+    </div>
+
+    <div id="panel-layers" class="drawer-body" role="tabpanel" hidden>
+      <p class="muted">Coming in a later step.</p>
+    </div>
+  </aside>
+
+  <!-- New Chat Modal -->
+  <div id="new-chat-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="new-chat-title">
+      <div class="modal-header">
+        <h2 id="new-chat-title">New chat</h2>
+        <button id="new-chat-close" type="button" class="icon-btn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="field">
+        <label for="new-chat-search">Search online users or rooms</label>
+        <input id="new-chat-search" type="search" placeholder="Filter by name..." autocomplete="off" />
+      </div>
+      <div id="new-chat-list" class="modal-list"></div>
+      <form id="join-room-form" class="field">
+        <label for="new-room-input">Join or create a room</label>
+        <div style="display:flex; gap:8px;">
+          <input id="new-room-input" type="text" placeholder="e.g. lab" maxlength="32" style="flex:1; min-height:44px; padding:8px 12px;" autocomplete="off" />
+          <button type="submit" class="btn-primary">Join</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin Action Confirm Modal -->
+  <div id="confirm-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Confirm action</h2>
+      <p id="confirm-msg"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" type="button" class="btn-secondary">Cancel</button>
+        <button id="confirm-ok" type="button" class="btn-danger">Confirm</button>
+      </div>
     </div>
   </div>
 
