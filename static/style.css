@@ -1196,6 +1196,112 @@ input, select, textarea {
   }
 }
 
+.empty-welcome[hidden],
+.composer-area[hidden],
+.messages-area[hidden] {
+  display: none !important;
+}
+
+.empty-welcome {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.empty-welcome-inner {
+  width: 100%;
+  max-width: 560px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+}
+
+.empty-welcome-inner h2 {
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.action-cards-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.action-card {
+  min-height: 84px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.action-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.action-card strong {
+  font-size: 14.5px;
+  color: var(--text);
+}
+
+.action-card span {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.link-subtle {
+  color: var(--accent);
+  font-size: 13.5px;
+  padding: 8px 12px;
+}
+
+.qr-box {
+  align-self: center;
+  background: #FFFFFF;
+  padding: 12px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scan-video {
+  width: 100%;
+  border-radius: 12px;
+  background: #000000;
+  max-height: 240px;
+}
+
+.lookup-result {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .action-cards-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Admin Dashboard (/admin) compatibility */
 .admin-dash[hidden] { display: none; }
 .admin-dash { min-height: 100%; display: flex; flex-direction: column; gap: 16px; padding-bottom: 24px; overflow-y: auto; }
