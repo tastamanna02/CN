@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import os
 import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -25,6 +27,10 @@ from app.protocol import ProtocolError
 async def lifespan(_app: FastAPI):
     """Initialize SQLite DB, start TCP server and heartbeat thread, clean up on exit."""
     db.init_db()
+    if os.getenv("VERCEL"):
+        # Vercel serverless functions are ephemeral HTTP handlers (no raw TCP listener).
+        yield
+        return
     server_socket, _tcp_thread = tcp_server.start_in_background()
     stop_heartbeat = threading.Event()
     hub.start_heartbeat(stop_heartbeat, interval_sec=10.0, timeout_sec=20.0)
@@ -39,6 +45,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="NetChat", lifespan=lifespan)
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
 def _make_ws_sender(websocket: WebSocket, loop: asyncio.AbstractEventLoop):
@@ -178,7 +185,7 @@ async def websocket_events(websocket: WebSocket) -> None:
 @app.get("/admin")
 async def admin_page() -> FileResponse:
     """Serve the admin dashboard HTML page (data endpoints enforce admin auth)."""
-    return FileResponse("static/admin.html")
+    return FileResponse(str(STATIC_DIR / "admin.html"))
 
 
 class RegisterBody(BaseModel):
@@ -543,7 +550,7 @@ async def api_redeem_invite(body: RedeemBody, request: Request) -> dict:
 @app.get("/invite/{token}")
 async def invite_landing_page(token: str) -> FileResponse:
     """Serve the SPA so opening /invite/<token> shows the confirmation card."""
-    return FileResponse("static/index.html")
+    return FileResponse(str(STATIC_DIR / "index.html"))
 
 
 @app.get("/api/rooms")
@@ -751,7 +758,7 @@ async def websocket_admin(websocket: WebSocket) -> None:
 
 
 # Mount static frontend after /ws so WebSocket routing takes precedence.
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
 
 
 if __name__ == "__main__":

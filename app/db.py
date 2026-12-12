@@ -1,11 +1,12 @@
 """SQLite persistence for server-side bans."""
 
+import os
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
-DB_PATH = Path("netchat.db")
+DB_PATH = Path("/tmp/netchat/netchat.db") if os.getenv("VERCEL") else Path("netchat.db")
 _db_lock = threading.Lock()
 
 
@@ -15,6 +16,7 @@ def _connect() -> sqlite3.Connection:
 
 def init_db() -> None:
     """Create tables and safely migrate existing NetChat databases without data loss."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _db_lock:
         with _connect() as conn:
             conn.execute(
