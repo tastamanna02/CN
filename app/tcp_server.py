@@ -50,19 +50,9 @@ def handle(conn: Connection, client: socket.socket, reader: LineReader) -> None:
         except OSError:
             pass
         if removed:
-            print(f"[DISCONNECT] {removed.nickname} left {removed.room}")
+            print(f"[DISCONNECT] {removed.nickname}")
             netstats.record("close", f'reason="client disconnect" ({removed.nickname})')
-            hub.broadcast(
-                removed.room,
-                protocol.build(
-                    "leave",
-                    sender=removed.nickname,
-                    kind=removed.kind,
-                    room=removed.room,
-                    text=f"{removed.nickname} left the chat",
-                ),
-            )
-            hub.broadcast_users(removed.room)
+            hub.notify_presence(removed.user_id, removed.nickname, False)
 
 
 def _read_next_message(client: socket.socket, reader: LineReader) -> dict | None:
@@ -138,10 +128,11 @@ def receive(server: socket.socket) -> None:
             conn = hub.add(
                 nickname=nickname,
                 display_name=user["display_name"],
+                user_id=user["id"],
                 kind="TCP",
                 send=sender,
                 remote_addr=addr_str,
-                room="general",
+                room="",
                 is_admin=is_admin,
                 close=lambda c=client: c.close(),
             )
@@ -153,31 +144,22 @@ def receive(server: socket.socket) -> None:
                 print(f"[REJECT] Already signed in elsewhere '{nickname}' from {addr_str}")
                 continue
 
-            print(f"[NICK] {addr_str} -> {nickname} (room={conn.room})")
+            print(f"[AUTH] {addr_str} -> {nickname}")
+            contacts = db.get_contacts(user["id"])
+            for c in contacts:
+                c["online"] = hub.nickname_taken(c["username"])
             welcome = protocol.build(
                 "hello",
                 sender="server",
-                room=conn.room,
                 text="Connected to the server!",
-                users=hub.online_user_details(conn.room),
-                rooms=hub.room_counts(),
-                history=db.get_recent_messages(conn.room, 50),
+                contacts=contacts,
+                rooms=db.get_user_rooms(user["id"]),
+                requests=db.get_requests_for_user(user["id"]),
                 pubkey=crypto.get_public_pem(),
                 encryption=config.ENABLE_ENCRYPTION,
             )
             conn.send(welcome)
-
-            hub.broadcast(
-                conn.room,
-                protocol.build(
-                    "join",
-                    sender=nickname,
-                    kind="TCP",
-                    room=conn.room,
-                    text=f"{nickname} joined the chat",
-                ),
-            )
-            hub.broadcast_users(conn.room)
+            hub.notify_presence(user["id"], nickname, True)
 
             # threading: one dedicated daemon thread per connected TCP client.
             thread = threading.Thread(

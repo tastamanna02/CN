@@ -21,6 +21,7 @@ class Connection:
     kind: str  # "TCP" or "WS"
     send: Callable[[bytes], None]
     remote_addr: str
+    user_id: int = 0
     display_name: str = ""
     is_admin: bool = False
     close: Callable[[], None] = field(default=lambda: None)
@@ -56,10 +57,11 @@ class ChatHub:
         kind: str,
         send: Callable[[bytes], None],
         remote_addr: str,
-        room: str = "general",
+        room: str = "",
         is_admin: bool = False,
         close: Callable[[], None] | None = None,
         display_name: str = "",
+        user_id: int = 0,
     ) -> Connection | None:
         """Register a new connection if nickname is not already taken.
 
@@ -77,6 +79,7 @@ class ChatHub:
                 kind=kind,
                 send=send,
                 remote_addr=remote_addr,
+                user_id=user_id,
                 display_name=display_name or nickname,
                 is_admin=is_admin,
                 close=close or (lambda: None),
@@ -196,17 +199,47 @@ class ChatHub:
             for r in sorted(counts.keys(), key=lambda name: (name != "general", name))
         ]
 
+    def notify_presence(self, user_id: int, username: str, online: bool) -> None:
+        """Send presence updates ONLY to accepted contacts and fellow group members."""
+        if not user_id:
+            return
+        recipients: set[str] = set()
+        for c in db.get_contacts(user_id):
+            if not db.is_blocked_either(user_id, c["id"]):
+                recipients.add(c["username"])
+        for r in db.get_user_rooms(user_id):
+            for m in db.get_room_members(r["id"]):
+                if m["id"] != user_id:
+                    recipients.add(m["username"])
+
+        payload = protocol.build("presence", username=username, online=online)
+        for target_name in recipients:
+            self.send_to(target_name, payload)
+
+    def send_to_room_members(self, room_id: int, room_name: str, text: str, **fields: Any) -> None:
+        """Deliver a group message ONLY to current members of room_id."""
+        members = {m["username"].lower() for m in db.get_room_members(room_id)}
+        with self._lock:
+            targets = [c for c in self.connections.values() if c.nickname.lower() in members]
+
+        sent_count = 0
+        last_len = 0
+        for conn in targets:
+            payload = self._build_chat_for_recipient(conn, "chat", text, room=room_name, **fields)
+            last_len = len(payload)
+            try:
+                conn.send(payload)
+                with self._lock:
+                    conn.bytes_out += last_len
+                sent_count += 1
+            except Exception:
+                pass
+        if sent_count > 0:
+            netstats.record("send", f"{last_len} bytes to {sent_count} members (#{room_name})")
+
     def broadcast_users(self, room: str) -> None:
-        """Broadcast the current online user list (with WS/TCP tags) and room counts."""
-        self.broadcast(
-            room,
-            protocol.build(
-                "users",
-                room=room,
-                users=self.online_user_details(room),
-                rooms=self.room_counts(),
-            ),
-        )
+        """No-op in privacy-first mode (global user lists are never broadcast)."""
+        return
 
     def kick_user(
         self,
@@ -324,70 +357,65 @@ class ChatHub:
             netstats.record("send", f"{last_len} bytes to {sent_count} clients (#{room})")
 
     def send_private_message(self, conn: Connection, recipient: str, text: str) -> None:
-        """Deliver a one-to-one private message ({type:'pm'}) to target and sender."""
+        """Deliver a one-to-one private message ONLY between accepted, unblocked contacts."""
         target_name = recipient.strip()
         if not target_name or not text.strip():
             err = "Usage: /msg <nickname> <text>"
             conn.send(protocol.build("error", text=err, message=err))
             return
 
-        with self._lock:
-            target = next(
-                (c for c in self.connections.values() if c.nickname.lower() == target_name.lower()),
-                None,
-            )
-        if target is None:
-            err = f"User '{target_name}' is not online."
+        target_user = db.get_user_by_username(target_name)
+        if target_user is None or not db.are_contacts(conn.user_id, target_user["id"]):
+            err = "You can only message accepted contacts."
+            conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        if db.is_blocked_either(conn.user_id, target_user["id"]):
+            err = "Cannot send message: user is blocked."
             conn.send(protocol.build("error", text=err, message=err))
             return
 
         ts = time.time()
-        try:
-            payload_target = self._build_chat_for_recipient(
-                target, "pm", text, sender=conn.nickname, kind=conn.kind, to=target.nickname, ts=ts
-            )
-            target.send(payload_target)
-            with self._lock:
-                target.bytes_out += len(payload_target)
-        except Exception:
-            pass
+        db.save_message(db.dm_room_key(conn.nickname, target_user["username"]), conn.nickname, text, ts)
 
-        if target.conn_id != conn.conn_id:
+        with self._lock:
+            target = next(
+                (c for c in self.connections.values() if c.nickname.lower() == target_user["username"].lower()),
+                None,
+            )
+
+        if target is not None:
+            try:
+                payload_target = self._build_chat_for_recipient(
+                    target, "pm", text, sender=conn.nickname, kind=conn.kind, to=target_user["username"], ts=ts
+                )
+                target.send(payload_target)
+                with self._lock:
+                    target.bytes_out += len(payload_target)
+            except Exception:
+                pass
+
+        if target is None or target.conn_id != conn.conn_id:
             payload_sender = self._build_chat_for_recipient(
-                conn, "pm", text, sender=conn.nickname, kind=conn.kind, to=target.nickname, ts=ts
+                conn, "pm", text, sender=conn.nickname, kind=conn.kind, to=target_user["username"], ts=ts
             )
             conn.send(payload_sender)
             with self._lock:
                 conn.bytes_out += len(payload_sender)
 
-    def _handle_command(self, conn: Connection, raw_cmd: str) -> None:
+    def _handle_command(self, conn: Connection, raw_cmd: str, room_name: str = "") -> None:
         """Parse and execute slash commands strictly on the server."""
         parts = raw_cmd.strip().split(maxsplit=1)
         cmd = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
 
-        # Non-admin commands available to all users:
-        if cmd == "/join":
-            if not arg:
-                err = "Usage: /join <room>"
-                conn.send(protocol.build("error", text=err, message=err))
-                return
-            self.switch_room(conn, arg)
-            return
-
         if cmd == "/msg":
             msg_parts = arg.split(maxsplit=1)
             if len(msg_parts) < 2:
-                err = "Usage: /msg <nickname> <text>"
+                err = "Usage: /msg <username> <text>"
                 conn.send(protocol.build("error", text=err, message=err))
                 return
             self.send_private_message(conn, msg_parts[0], msg_parts[1])
-            return
-
-        # Admin-only commands:
-        if not conn.is_admin:
-            err = "Commands can only be executed by admin"
-            conn.send(protocol.build("error", text=err, message=err))
             return
 
         if cmd == "/announce":
@@ -395,17 +423,38 @@ class ChatHub:
                 err = "Usage: /announce <text>"
                 conn.send(protocol.build("error", text=err, message=err))
                 return
-            self.broadcast_all(
-                protocol.build(
-                    "announce",
-                    sender=conn.nickname,
-                    text=arg,
-                    ts=time.time(),
-                )
+            target_room_name = room_name or conn.room
+            room = db.get_room_by_name(target_room_name) if target_room_name else None
+            if room is None:
+                err = "Open a group first to send a group announcement."
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+            role = db.get_room_member_role(room["id"], conn.user_id)
+            if role not in ("owner", "admin"):
+                err = "Only group owners or admins can announce in this group."
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+            ann = protocol.build(
+                "announce",
+                sender=conn.nickname,
+                room=room["name"],
+                room_id=room["id"],
+                text=arg,
+                ts=time.time(),
             )
-        elif cmd == "/kick":
+            for m in db.get_room_members(room["id"]):
+                self.send_to(m["username"], ann)
+            return
+
+        # Global admin-only moderation commands:
+        if not conn.is_admin:
+            err = "Commands can only be executed by admin"
+            conn.send(protocol.build("error", text=err, message=err))
+            return
+
+        if cmd == "/kick":
             if not arg:
-                conn.send(protocol.build("error", text="Usage: /kick <nickname>", message="Usage: /kick <nickname>"))
+                conn.send(protocol.build("error", text="Usage: /kick <username>", message="Usage: /kick <username>"))
                 return
             if arg.lower() == conn.nickname.lower():
                 conn.send(protocol.build("error", text="Cannot kick yourself.", message="Cannot kick yourself."))
@@ -415,7 +464,7 @@ class ChatHub:
                 conn.send(protocol.build("error", text=msg, message=msg))
         elif cmd == "/ban":
             if not arg:
-                conn.send(protocol.build("error", text="Usage: /ban <nickname>", message="Usage: /ban <nickname>"))
+                conn.send(protocol.build("error", text="Usage: /ban <username>", message="Usage: /ban <username>"))
                 return
             if arg.lower() == conn.nickname.lower():
                 conn.send(protocol.build("error", text="Cannot ban yourself.", message="Cannot ban yourself."))
@@ -423,20 +472,15 @@ class ChatHub:
             db.add_ban(arg)
             kicked = self.kick_user(
                 arg,
-                reason="You were banned by an admin",
+                reason="This account is banned",
                 broadcast_text=f"{arg} was banned by an admin",
             )
             if not kicked:
                 conn.send(
-                    protocol.build(
-                        "hello",
-                        sender="server",
-                        room=conn.room,
-                        text=f"Banned offline user '{arg}'.",
-                    )
+                    protocol.build("hello", sender="server", text=f"Banned offline user '{arg}'.")
                 )
         else:
-            msg = f"Unknown command: {cmd}"
+            msg = f"Unknown or disabled command: {cmd}"
             conn.send(protocol.build("error", text=msg, message=msg))
 
     def dispatch(self, conn: Connection, msg: dict[str, Any]) -> None:
@@ -501,19 +545,27 @@ class ChatHub:
                 conn.send(protocol.build("error", text=err, message=err))
                 return
             if text.startswith("/"):
-                self._handle_command(conn, text)
+                self._handle_command(conn, text, room_name=str(msg.get("room", "")).strip())
                 return
             target_user = msg.get("to")
             if isinstance(target_user, str) and target_user.strip():
                 self.send_private_message(conn, target_user.strip(), text)
             else:
+                target_room_name = str(msg.get("room", "")).strip() or conn.room
+                room = db.get_room_by_name(target_room_name) if target_room_name else None
+                if room is None or db.get_room_member_role(room["id"], conn.user_id) is None:
+                    err = "You are not a member of that group."
+                    conn.send(protocol.build("error", text=err, message=err))
+                    return
                 ts = time.time()
-                db.save_message(conn.room, conn.nickname, text, ts)
-                self.broadcast_chat(
-                    conn.room,
+                db.save_message(room["name"], conn.nickname, text, ts)
+                self.send_to_room_members(
+                    room["id"],
+                    room["name"],
                     text,
                     sender=conn.nickname,
                     kind=conn.kind,
+                    room_id=room["id"],
                     ts=ts,
                 )
         elif msg_type == "pm":
@@ -524,10 +576,10 @@ class ChatHub:
             cmd_name = str(msg.get("cmd", "")).strip()
             target = str(msg.get("target", "")).strip()
             raw = f"/{cmd_name} {target}".strip() if cmd_name else ""
-            self._handle_command(conn, raw)
+            self._handle_command(conn, raw, room_name=str(msg.get("room", "")).strip())
         elif msg_type == "join":
-            new_room = str(msg.get("room", "")).strip() or "general"
-            self.switch_room(conn, new_room)
+            err = "Free room joining is disabled. Use an invite or join a public group."
+            conn.send(protocol.build("error", text=err, message=err))
         elif msg_type == "file_start":
             file_id = str(msg.get("file_id", "")).strip()
             filename = str(msg.get("filename", "")).strip()
@@ -574,10 +626,19 @@ class ChatHub:
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
         elif msg_type == "typing":
-            self.broadcast(
-                conn.room,
-                protocol.build("typing", sender=conn.nickname, room=conn.room),
-            )
+            to_user = msg.get("to")
+            if isinstance(to_user, str) and to_user.strip():
+                tuser = db.get_user_by_username(to_user.strip())
+                if tuser and db.are_contacts(conn.user_id, tuser["id"]) and not db.is_blocked_either(conn.user_id, tuser["id"]):
+                    self.send_to(tuser["username"], protocol.build("typing", sender=conn.nickname, to=tuser["username"]))
+            else:
+                rname = str(msg.get("room", "")).strip()
+                room = db.get_room_by_name(rname) if rname else None
+                if room and db.get_room_member_role(room["id"], conn.user_id) is not None:
+                    pkt = protocol.build("typing", sender=conn.nickname, room=room["name"])
+                    for m in db.get_room_members(room["id"]):
+                        if m["id"] != conn.user_id:
+                            self.send_to(m["username"], pkt)
         elif msg_type == "pong":
             now = time.time()
             with self._lock:
