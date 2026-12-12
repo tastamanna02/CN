@@ -220,6 +220,16 @@ async def admin_page() -> FileResponse:
     return FileResponse("static/admin.html")
 
 
+@app.get("/api/status")
+async def api_status() -> dict:
+    """Public status endpoint for the Join screen's live connection count."""
+    return {
+        "online": True,
+        "tcp_port": TCP_PORT,
+        "connected": len(hub.connections),
+    }
+
+
 @app.get("/api/stats")
 async def api_stats(
     x_admin_password: str | None = Header(default=None),

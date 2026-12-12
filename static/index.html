@@ -3,175 +3,152 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NetChat — Network Operations Chat</title>
+  <title>NetChat — Real-time Chat on Raw TCP Sockets</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- Screen 1: Join -->
+  <!-- Screen 1: Split Join Layout -->
   <main id="join-screen" class="join-screen">
-    <section class="join-card">
-      <div class="brand-row">
-        <span class="status-dot"></span>
-        <h1>NetChat</h1>
-        <span class="mono-badge">WS + TCP:55555</span>
-      </div>
-      <p class="join-desc">
-        Real-time chat bridged across two transport layers. Browser clients connect over
-        <strong>WebSocket</strong> (<code>/ws</code>) while terminal clients connect over a
-        raw multi-threaded <strong>TCP socket</strong> (<code>port 55555</code>), sharing one
-        central <code>ChatHub</code>.
-      </p>
-
-      <form id="join-form" class="join-form">
-        <div class="field">
-          <label for="nick-input">Nickname</label>
-          <input id="nick-input" type="text" placeholder="e.g. alice" maxlength="32" required autocomplete="off" />
+    <div class="join-split">
+      <section class="join-info">
+        <div class="brand-row">
+          <span class="status-dot online"></span>
+          <span class="brand-name">NetChat</span>
+          <span class="mono-badge">WS + TCP:55555</span>
         </div>
+        <h1 class="join-headline">Real-time chat, built on raw TCP sockets.</h1>
 
-        <div class="field">
-          <label for="room-input">Room</label>
-          <input id="room-input" type="text" value="general" placeholder="general" maxlength="32" autocomplete="off" />
-        </div>
+        <ul class="comm-models">
+          <li class="comm-row">
+            <span class="comm-label">One to one</span>
+            <span class="comm-desc">Direct private messages via <code>/msg</code> routed exclusively between two sockets.</span>
+          </li>
+          <li class="comm-row">
+            <span class="comm-label">One to many</span>
+            <span class="comm-desc">Server-verified admin announcements via <code>/announce</code> delivered to all rooms.</span>
+          </li>
+          <li class="comm-row">
+            <span class="comm-label">Many to many</span>
+            <span class="comm-desc">Shared rooms uniting browser WebSockets and terminal TCP clients in real time.</span>
+          </li>
+        </ul>
 
-        <div class="field">
-          <label for="admin-input">Admin Password <span class="muted">(optional)</span></label>
-          <input id="admin-input" type="password" placeholder="Leave blank for standard user" autocomplete="off" />
-        </div>
+        <p id="join-status-line" class="join-status-line">server online &middot; checking... &middot; 0 connected</p>
+      </section>
 
-        <p id="join-error" class="error-banner" hidden></p>
+      <section class="join-card">
+        <form id="join-form" class="join-form">
+          <div class="field">
+            <label for="nick-input">Nickname</label>
+            <input id="nick-input" type="text" placeholder="e.g. alice or admin" maxlength="32" required autocomplete="off" />
+          </div>
 
-        <button id="join-btn" type="submit" class="btn-primary">Connect to Hub</button>
-      </form>
-    </section>
+          <div class="field">
+            <label for="room-select">Room</label>
+            <select id="room-select">
+              <option value="general">#general</option>
+              <option value="networking">#networking</option>
+              <option value="lab">#lab</option>
+            </select>
+          </div>
+
+          <div id="admin-field" class="field" hidden>
+            <label for="admin-input">Admin password</label>
+            <input id="admin-input" type="password" placeholder="Enter server ADMIN_PASSWORD" autocomplete="off" />
+          </div>
+
+          <p id="join-error" class="error-banner" role="alert" hidden></p>
+
+          <button id="join-btn" type="submit" class="btn-primary">Join chat</button>
+        </form>
+      </section>
+    </div>
   </main>
 
-  <!-- Screen 2: Chat -->
+  <!-- Screen 2: 3-Column Chat Layout -->
   <div id="chat-screen" class="chat-screen" hidden>
-    <header class="topbar">
-      <div class="topbar-left">
-        <button id="toggle-sidebar-btn" type="button" class="btn-secondary mobile-only" aria-label="Toggle rooms and users sidebar">Rooms</button>
-        <span class="status-dot online"></span>
-        <span class="brand-title">NetChat</span>
-        <span id="me-badge" class="mono-badge"></span>
-      </div>
-      <div class="topbar-right">
-        <button id="enc-toggle-btn" type="button" class="btn-secondary" title="Toggle AES-256-GCM encryption" aria-label="Toggle AES-256-GCM encryption">LOCK: AES-256-GCM</button>
-        <button id="toggle-inspector-btn" type="button" class="btn-secondary mobile-only" aria-label="Toggle socket lifecycle panel">Inspector</button>
-        <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin Dashboard</a>
-        <span id="conn-state" class="conn-pill" role="status" aria-live="polite">CONNECTED</span>
-        <button id="disconnect-btn" type="button" class="btn-secondary">Disconnect</button>
-      </div>
-    </header>
-
     <div class="workspace">
-      <!-- Left Sidebar -->
+      <!-- Left Sidebar (250px) -->
       <aside class="sidebar">
+        <div class="sidebar-brand">
+          <span class="status-dot online"></span>
+          <span class="brand-title">NetChat</span>
+          <span id="conn-state" class="conn-pill" role="status" aria-live="polite">CONNECTED</span>
+        </div>
+
         <section class="sidebar-section">
-          <h2>Rooms</h2>
+          <h2>ROOMS <span class="muted-tag">many to many</span></h2>
           <div id="rooms-list" class="nav-list"></div>
           <form id="room-form" class="mini-form">
-            <label for="custom-room-input" class="sr-only">Join room</label>
+            <label for="custom-room-input" class="sr-only">Join custom room</label>
             <input id="custom-room-input" type="text" placeholder="Join room..." maxlength="32" autocomplete="off" />
             <button type="submit" class="btn-small">Go</button>
           </form>
         </section>
 
         <section class="sidebar-section">
-          <h2>Direct Messages</h2>
+          <h2>DIRECT <span class="muted-tag">one to one</span></h2>
           <div id="dm-list" class="nav-list">
             <p class="empty-hint">Click an online user to DM</p>
           </div>
         </section>
 
         <section class="sidebar-section grow">
-          <h2>Online Users <span id="user-count" class="count-pill">0</span></h2>
+          <h2>ONLINE <span id="user-count" class="count-pill">0</span></h2>
           <ul id="users-list" class="users-list"></ul>
         </section>
+
+        <footer class="sidebar-footer">
+          <div id="footer-user" class="footer-user">connected as -</div>
+          <div class="footer-actions">
+            <span id="footer-latency" class="mono-muted">- ms</span>
+            <button id="disconnect-btn" type="button" class="btn-secondary">Leave</button>
+          </div>
+        </footer>
       </aside>
 
-      <!-- Center Feed + Composer -->
+      <!-- Center Chat Column -->
       <section class="chat-main">
-        <div class="chat-header">
-          <div>
-            <h2 id="active-target">#general</h2>
-            <span id="active-subtitle" class="muted">Shared WS + TCP room</span>
+        <header class="chat-header">
+          <div class="chat-header-left">
+            <h1 id="active-target"># general</h1>
+            <div id="header-chips" class="header-chips"></div>
           </div>
-          <button id="back-to-room-btn" type="button" class="btn-small" hidden>Back to Room</button>
-        </div>
+          <div class="chat-header-right">
+            <button id="back-to-room-btn" type="button" class="btn-small" hidden>Back to Room</button>
+            <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin</a>
+          </div>
+        </header>
 
         <div id="messages" class="messages" aria-live="polite"></div>
         <div id="typing-bar" class="typing-bar" hidden></div>
 
-        <div id="file-progress" class="file-progress" hidden></div>
-
-        <form id="composer-form" class="composer">
-          <input id="file-input" type="file" hidden />
-          <button id="attach-btn" type="button" class="btn-secondary" title="Send file (1024B chunks + CRC32)">Attach</button>
-          <label class="corrupt-opt" title="Deliberately corrupt chunk #0 to demo stop-and-wait retry">
-            <input id="corrupt-chk" type="checkbox" />
-            <span>Corrupt #0</span>
-          </label>
-          <label for="msg-input" class="sr-only">Message</label>
-          <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
-          <button type="submit" class="btn-primary">Send</button>
+        <form id="composer-form" class="composer-wrap">
+          <div class="composer">
+            <label for="msg-input" class="sr-only">Message</label>
+            <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
+            <button type="submit" class="btn-primary">Send</button>
+          </div>
+          <div class="composer-hint">/msg name hi &middot; /join lab &middot; /kick name (admin only)</div>
         </form>
       </section>
 
-      <!-- Right Panel: Socket Lifecycle + Protocol Viewer -->
+      <!-- Right Panel (330px): Socket Lifecycle Placeholder -->
       <aside class="lifecycle-panel">
         <div class="panel-header">
           <h2>Socket lifecycle</h2>
-          <span class="mono-badge">LIVE</span>
+          <span class="mono-badge">STEP 6</span>
         </div>
-
-        <div class="tiles-grid">
-          <div class="tile">
-            <span class="tile-label">BACKLOG</span>
-            <span id="tile-backlog" class="tile-val">-</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">ENCODING</span>
-            <span id="tile-encoding" class="tile-val">UTF-8</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">THREADS</span>
-            <span id="tile-threads" class="tile-val">-</span>
-          </div>
-          <div class="tile">
-            <span class="tile-label">PORT</span>
-            <span id="tile-port" class="tile-val">-</span>
-          </div>
+        <div class="lifecycle-placeholder">
+          <p class="muted">
+            Live socket lifecycle telemetry (<code>socket</code>, <code>bind</code>,
+            <code>listen</code>, <code>accept</code>, <code>recv</code>, <code>send</code>,
+            <code>close</code>) will be wired here in the next step.
+          </p>
         </div>
-
-        <div class="proto-controls">
-          <button id="proto-toggle-btn" type="button" class="btn-small">Protocol viewer</button>
-        </div>
-
-        <div id="proto-viewer" class="proto-viewer" hidden></div>
-
-        <div class="crypto-demo">
-          <div class="subpanel-title">Encryption Demo (Plaintext vs Wire)</div>
-          <div class="crypto-cols">
-            <div class="crypto-box">
-              <span class="tile-label">PLAINTEXT</span>
-              <div id="demo-plain" class="crypto-text muted">Send a message...</div>
-            </div>
-            <div class="crypto-box">
-              <span class="tile-label">CIPHERTEXT</span>
-              <div id="demo-cipher" class="crypto-text muted">-</div>
-            </div>
-          </div>
-        </div>
-
-        <div id="layer-map" class="layer-map">
-          <div class="subpanel-title">Layer Map (click a message)</div>
-          <div id="layer-map-body" class="layer-rows muted">Select any message to inspect encapsulation.</div>
-        </div>
-
-        <div id="lifecycle-events" class="lifecycle-events"></div>
       </aside>
     </div>
   </div>

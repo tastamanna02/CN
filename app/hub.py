@@ -156,11 +156,16 @@ class ChatHub:
             ]
         return sorted(users)
 
-    def online_user_details(self, room: str | None = None) -> list[dict[str, str]]:
-        """Return sorted user metadata dicts ({nickname, kind, room}) for UI tags."""
+    def online_user_details(self, room: str | None = None) -> list[dict[str, Any]]:
+        """Return sorted user metadata dicts ({nickname, kind, room, is_admin}) for UI tags."""
         with self._lock:
             details = [
-                {"nickname": c.nickname, "kind": c.kind, "room": c.room}
+                {
+                    "nickname": c.nickname,
+                    "kind": c.kind,
+                    "room": c.room,
+                    "is_admin": c.is_admin,
+                }
                 for c in self.connections.values()
                 if room is None or c.room == room
             ]
