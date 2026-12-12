@@ -226,7 +226,7 @@ class ChatHub:
         sent_count = 0
         last_len = 0
         for conn in targets:
-            payload = self._build_chat_for_recipient(conn, "chat", text, room=room_name, **fields)
+            payload = self._build_chat_for_recipient(conn, "chat", text, room=room_name, room_id=room_id, **fields)
             last_len = len(payload)
             try:
                 conn.send(payload)
@@ -548,7 +548,7 @@ class ChatHub:
                 return
             ts = time.time()
             db.save_message(room["name"], conn.nickname, rparts[1], ts)
-            self.send_to_room_members(room["id"], room["name"], rparts[1], sender=conn.nickname, kind=conn.kind, room_id=room["id"], ts=ts)
+            self.send_to_room_members(room["id"], room["name"], rparts[1], sender=conn.nickname, kind=conn.kind, ts=ts)
             return
 
         if cmd == "/open":
@@ -711,7 +711,6 @@ class ChatHub:
                     text,
                     sender=conn.nickname,
                     kind=conn.kind,
-                    room_id=room["id"],
                     ts=ts,
                 )
         elif msg_type == "pm":

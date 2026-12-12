@@ -44,21 +44,26 @@ def test_protocol_parse_invalid_raises():
         protocol.parse('{"no_type": 1}')
 
 
-def test_crc32_verification_and_drop():
+def test_crc32_verification_and_drop(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "crc.db")
     db.init_db()
+    u1 = db.create_user("AliceCRC", "Alice", "h")
+    u2 = db.create_user("BobCRC", "Bob", "h")
+    db.add_contact_pair(u1["id"], u2["id"])
+
     hub = ChatHub()
     alice_msgs: list[str] = []
     bob_msgs: list[str] = []
-    alice = hub.add("Alice", "TCP", lambda d: alice_msgs.append(d.decode()), "127.0.0.1:1")
-    hub.add("Bob", "TCP", lambda d: bob_msgs.append(d.decode()), "127.0.0.1:2")
+    alice = hub.add("AliceCRC", "TCP", lambda d: alice_msgs.append(d.decode()), "127.0.0.1:1", user_id=u1["id"])
+    hub.add("BobCRC", "TCP", lambda d: bob_msgs.append(d.decode()), "127.0.0.1:2", user_id=u2["id"])
     assert alice is not None
 
     valid_text = "integrity check"
-    hub.dispatch(alice, {"type": "chat", "text": valid_text, "crc": protocol.compute_crc32(valid_text)})
+    hub.dispatch(alice, {"type": "chat", "to": "BobCRC", "text": valid_text, "crc": protocol.compute_crc32(valid_text)})
     assert any(valid_text in m for m in bob_msgs)
 
     bob_msgs.clear()
-    hub.dispatch(alice, {"type": "chat", "text": "tampered", "crc": 999999})
+    hub.dispatch(alice, {"type": "chat", "to": "BobCRC", "text": "tampered", "crc": 999999})
     assert bob_msgs == []
     assert any("CRC32 checksum mismatch" in m for m in alice_msgs)
 
