@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from app import config, crypto, db, netstats, protocol
+from app.filetransfer import file_manager
 
 
 @dataclass
@@ -499,6 +500,49 @@ class ChatHub:
         elif msg_type == "join":
             new_room = str(msg.get("room", "")).strip() or "general"
             self.switch_room(conn, new_room)
+        elif msg_type == "file_start":
+            file_id = str(msg.get("file_id", "")).strip()
+            filename = str(msg.get("filename", "")).strip()
+            size = int(msg.get("size", 0))
+            ok, result = file_manager.handle_start(conn.nickname, conn.room, file_id, filename, size)
+            if ok:
+                conn.send(protocol.build("file_ack", file_id=result, seq=-1, ok=True))
+            else:
+                conn.send(protocol.build("error", text=result, message=result))
+        elif msg_type == "file_chunk":
+            file_id = str(msg.get("file_id", "")).strip()
+            seq = int(msg.get("seq", -1))
+            data_b64 = str(msg.get("data", ""))
+            crc = int(msg.get("crc", 0))
+            ok, reason = file_manager.handle_chunk(file_id, seq, data_b64, crc)
+            if ok:
+                conn.send(protocol.build("file_ack", file_id=file_id, seq=seq, ok=True))
+            else:
+                conn.send(
+                    protocol.build("file_ack", file_id=file_id, seq=seq, ok=False, nack=True, reason=reason)
+                )
+        elif msg_type == "file_end":
+            file_id = str(msg.get("file_id", "")).strip()
+            sha256 = str(msg.get("sha256", "")).strip()
+            ok, result = file_manager.handle_end(file_id, sha256)
+            if ok and isinstance(result, dict):
+                conn.send(protocol.build("file_ack", file_id=file_id, seq=-2, ok=True, saved=result["filename"]))
+                self.broadcast(
+                    conn.room,
+                    protocol.build(
+                        "file",
+                        sender=conn.nickname,
+                        kind=conn.kind,
+                        room=conn.room,
+                        filename=result["filename"],
+                        size=result["size"],
+                        sha256=result["sha256"],
+                        ts=time.time(),
+                    ),
+                )
+            else:
+                err = str(result)
+                conn.send(protocol.build("error", text=err, message=err))
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
         elif msg_type == "pong":

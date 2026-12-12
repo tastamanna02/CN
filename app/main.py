@@ -7,11 +7,12 @@ import threading
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import config, crypto, db, netstats, protocol, tcp_server
+from app.filetransfer import UPLOADS_DIR, sanitize_filename
 from app.config import ADMIN_PASSWORD, HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
 from app.hub import hub
 from app.protocol import ProtocolError
@@ -217,6 +218,16 @@ async def websocket_events(websocket: WebSocket) -> None:
 async def admin_page() -> FileResponse:
     """Serve the admin dashboard HTML page (data endpoints enforce admin auth)."""
     return FileResponse("static/admin.html")
+
+
+@app.get("/uploads/{filename}")
+async def download_upload(filename: str) -> FileResponse:
+    """Safely serve uploaded files using sanitized filename (no path traversal)."""
+    safe = sanitize_filename(filename)
+    path = (UPLOADS_DIR / safe).resolve()
+    if not path.is_file() or path.parent != UPLOADS_DIR.resolve():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(path, filename=safe)
 
 
 @app.websocket("/ws/admin")

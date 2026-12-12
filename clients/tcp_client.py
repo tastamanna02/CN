@@ -1,10 +1,16 @@
 """Phase 4: TCP terminal client with admin auth, /kick, /ban, refuse, and ban handling."""
 
+import base64
 import getpass
+import hashlib
 import os
+import queue
 import socket
 import sys
 import threading
+import uuid
+import zlib
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -35,6 +41,8 @@ def _format_message(msg: dict) -> str:
         return f"[PM] {sender} -> {msg.get('to', '')}: {text}"
     if msg_type == "announce":
         return f"[ANNOUNCE] {sender}: {text}"
+    if msg_type == "file":
+        return f"[FILE] {sender} uploaded {msg.get('filename')} ({msg.get('size')} bytes, sha256={str(msg.get('sha256', ''))[:12]}...)"
     if msg_type in ("join", "leave", "hello"):
         return f"* {text}"
     if msg_type == "error":
@@ -71,6 +79,91 @@ class ClientState:
         self.lock = threading.Lock()
         self.aes_key: bytes | None = None
         self.encryption_enabled: bool = False
+        self.ack_queue: queue.Queue[dict] = queue.Queue()
+
+
+def _send_file_stop_and_wait(
+    client: socket.socket, state: ClientState, raw_arg: str
+) -> None:
+    """Split a file into 1024-byte chunks and send using stop-and-wait ACK/NACK."""
+    parts = raw_arg.strip().split()
+    corrupt_once = False
+    if "--corrupt" in parts:
+        corrupt_once = True
+        parts.remove("--corrupt")
+    if not parts:
+        print("Usage: /sendfile [--corrupt] <path>")
+        return
+
+    path = Path(" ".join(parts))
+    if not path.is_file():
+        print(f"[FILE ERROR] File not found: {path}")
+        return
+
+    data = path.read_bytes()
+    size = len(data)
+    sha256 = hashlib.sha256(data).hexdigest()
+    file_id = uuid.uuid4().hex[:10]
+    chunk_size = 1024
+    total_chunks = (size + chunk_size - 1) // chunk_size
+
+    # Drain stale ACKs
+    while not state.ack_queue.empty():
+        try:
+            state.ack_queue.get_nowait()
+        except queue.Empty:
+            break
+
+    client.sendall(
+        protocol.build("file_start", file_id=file_id, filename=path.name, size=size)
+    )
+    try:
+        ack = state.ack_queue.get(timeout=3.0)
+        if not ack.get("ok"):
+            print(f"[FILE ERROR] Start rejected: {ack}")
+            return
+    except queue.Empty:
+        print("[FILE ERROR] Timed out waiting for file_start ACK.")
+        return
+
+    corrupted_done = False
+    for seq in range(total_chunks):
+        chunk = data[seq * chunk_size : (seq + 1) * chunk_size]
+        crc = zlib.crc32(chunk) & 0xFFFFFFFF
+        b64 = base64.b64encode(chunk).decode("ascii")
+
+        for attempt in range(1, 6):
+            send_crc = crc ^ 0xFFFF if (corrupt_once and not corrupted_done) else crc
+            if corrupt_once and not corrupted_done:
+                corrupted_done = True
+                print(f"[FILE] Deliberately corrupting chunk #{seq} (attempt {attempt})")
+
+            client.sendall(
+                protocol.build(
+                    "file_chunk", file_id=file_id, seq=seq, data=b64, crc=send_crc
+                )
+            )
+            try:
+                ack = state.ack_queue.get(timeout=2.0)
+            except queue.Empty:
+                print(f"[FILE] Chunk #{seq} timeout, retrying ({attempt}/5)...")
+                continue
+
+            if ack.get("seq") == seq and ack.get("ok"):
+                print(f"[FILE] Chunk #{seq + 1}/{total_chunks} ACK (CRC ok)")
+                break
+            print(f"[FILE] Chunk #{seq} NACK ({ack.get('reason')}), retrying...")
+        else:
+            print(f"[FILE ERROR] Failed to deliver chunk #{seq} after 5 attempts.")
+            return
+
+    client.sendall(protocol.build("file_end", file_id=file_id, sha256=sha256))
+    try:
+        end_ack = state.ack_queue.get(timeout=3.0)
+        if end_ack.get("ok"):
+            print(f"[FILE] Transfer complete: {end_ack.get('saved')} (SHA-256 verified)")
+    except queue.Empty:
+        print("[FILE ERROR] Timed out waiting for file_end ACK.")
 
 
 def receive(
@@ -134,6 +227,8 @@ def receive(
                 elif mtype == "key_ack":
                     with state.lock:
                         state.encryption_enabled = bool(msg.get("enabled", True))
+                elif mtype == "file_ack":
+                    state.ack_queue.put(msg)
                 elif mtype == "ping":
                     client.sendall(protocol.build("pong", ts=msg.get("ts")))
                 elif mtype == "users":
@@ -168,6 +263,9 @@ def write(
             if stop_event.is_set():
                 break
             if not text.strip():
+                continue
+            if text.strip().lower().startswith("/sendfile "):
+                _send_file_stop_and_wait(client, state, text.strip()[10:])
                 continue
             if text.strip().lower() == "/enc off":
                 with state.lock:
