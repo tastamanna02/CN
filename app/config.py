@@ -24,12 +24,8 @@ WEB_PORT: int = (
 TCP_PORT: int = _get_int("TCP_PORT", 55555)
 TCP_BACKLOG: int = _get_int("TCP_BACKLOG", 5)
 
-ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "").strip()
-if not ADMIN_PASSWORD:
-    raise RuntimeError(
-        "Configuration error: ADMIN_PASSWORD is missing. "
-        "Copy .env.example to .env and set ADMIN_PASSWORD."
-    )
+# Optional username that automatically receives the 'admin' role on registration.
+ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "").strip().lower()
 
 MAX_MESSAGE_LEN: int = _get_int("MAX_MESSAGE_LEN", 500)
 MAX_FILE_MB: int = _get_int("MAX_FILE_MB", 5)
