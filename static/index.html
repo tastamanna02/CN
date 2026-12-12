@@ -57,6 +57,7 @@
         <span id="me-badge" class="mono-badge"></span>
       </div>
       <div class="topbar-right">
+        <button id="enc-toggle-btn" type="button" class="btn-secondary" title="Toggle AES-256-GCM encryption">&#x1F512; AES-256-GCM</button>
         <a id="admin-link" href="/admin" target="_blank" class="btn-secondary link-btn" hidden>Admin Dashboard</a>
         <span id="conn-state" class="conn-pill">CONNECTED</span>
         <button id="disconnect-btn" type="button" class="btn-secondary">Disconnect</button>
@@ -101,7 +102,15 @@
 
         <div id="messages" class="messages" aria-live="polite"></div>
 
+        <div id="file-progress" class="file-progress" hidden></div>
+
         <form id="composer-form" class="composer">
+          <input id="file-input" type="file" hidden />
+          <button id="attach-btn" type="button" class="btn-secondary" title="Send file (1024B chunks + CRC32)">Attach</button>
+          <label class="corrupt-opt" title="Deliberately corrupt chunk #0 to demo stop-and-wait retry">
+            <input id="corrupt-chk" type="checkbox" />
+            <span>Corrupt #0</span>
+          </label>
           <label for="msg-input" class="sr-only">Message</label>
           <input id="msg-input" type="text" placeholder="Type a message..." autocomplete="off" />
           <button type="submit" class="btn-primary">Send</button>
@@ -139,6 +148,25 @@
         </div>
 
         <div id="proto-viewer" class="proto-viewer" hidden></div>
+
+        <div class="crypto-demo">
+          <div class="subpanel-title">Encryption Demo (Plaintext vs Wire)</div>
+          <div class="crypto-cols">
+            <div class="crypto-box">
+              <span class="tile-label">PLAINTEXT</span>
+              <div id="demo-plain" class="crypto-text muted">Send a message...</div>
+            </div>
+            <div class="crypto-box">
+              <span class="tile-label">CIPHERTEXT</span>
+              <div id="demo-cipher" class="crypto-text muted">-</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="layer-map" class="layer-map">
+          <div class="subpanel-title">Layer Map (click a message)</div>
+          <div id="layer-map-body" class="layer-rows muted">Select any message to inspect encapsulation.</div>
+        </div>
 
         <div id="lifecycle-events" class="lifecycle-events"></div>
       </aside>

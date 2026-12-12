@@ -10,6 +10,7 @@
   const joinError = document.getElementById("join-error");
 
   const meBadge = document.getElementById("me-badge");
+  const encToggleBtn = document.getElementById("enc-toggle-btn");
   const adminLink = document.getElementById("admin-link");
   const connState = document.getElementById("conn-state");
   const disconnectBtn = document.getElementById("disconnect-btn");
@@ -20,7 +21,15 @@
   const tilePort = document.getElementById("tile-port");
   const protoToggleBtn = document.getElementById("proto-toggle-btn");
   const protoViewer = document.getElementById("proto-viewer");
+  const demoPlain = document.getElementById("demo-plain");
+  const demoCipher = document.getElementById("demo-cipher");
+  const layerMapBody = document.getElementById("layer-map-body");
   const lifecycleEvents = document.getElementById("lifecycle-events");
+
+  const fileProgress = document.getElementById("file-progress");
+  const fileInput = document.getElementById("file-input");
+  const attachBtn = document.getElementById("attach-btn");
+  const corruptChk = document.getElementById("corrupt-chk");
 
   const roomsList = document.getElementById("rooms-list");
   const roomForm = document.getElementById("room-form");
@@ -41,9 +50,157 @@
   let myNick = "";
   let currentRoom = "general";
   let activeDmUser = null;
+  let aesKeyObj = null;
+  let encryptionEnabled = false;
+  let ackResolver = null;
   const roomCounts = new Map([["general", 0], ["networking", 0], ["lab", 0]]);
   const dmPeers = new Set();
   const recentRawFrames = [];
+
+  // Precomputed CRC32 table for UTF-8 strings and Uint8Array chunks.
+  const CRC_TABLE = (() => {
+    const tbl = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      tbl[i] = c >>> 0;
+    }
+    return tbl;
+  })();
+
+  function crc32Bytes(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function crc32Text(text) {
+    return crc32Bytes(new TextEncoder().encode(text));
+  }
+
+  function bytesToB64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) {
+      bin += String.fromCharCode(bytes[i]);
+    }
+    return btoa(bin);
+  }
+
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out;
+  }
+
+  function updateEncButton() {
+    if (encryptionEnabled && aesKeyObj) {
+      encToggleBtn.textContent = "\uD83D\uDD12 AES-256-GCM";
+    } else if (window.location.protocol === "https:") {
+      encToggleBtn.textContent = "\uD83D\uDD12 TLS/WSS";
+    } else {
+      encToggleBtn.textContent = "\uD83D\uDD13 Plaintext";
+    }
+  }
+
+  async function setupAesKeyExchange(pubkeyPem) {
+    if (!window.crypto || !window.crypto.subtle || !pubkeyPem) {
+      encryptionEnabled = false;
+      updateEncButton();
+      return;
+    }
+    try {
+      const pemBody = pubkeyPem
+        .replace(/-----BEGIN PUBLIC KEY-----/g, "")
+        .replace(/-----END PUBLIC KEY-----/g, "")
+        .replace(/\s+/g, "");
+      const der = b64ToBytes(pemBody);
+      const rsaPub = await crypto.subtle.importKey(
+        "spki",
+        der.buffer,
+        { name: "RSA-OAEP", hash: "SHA-256" },
+        false,
+        ["encrypt"]
+      );
+      const rawAes = crypto.getRandomValues(new Uint8Array(32));
+      aesKeyObj = await crypto.subtle.importKey(
+        "raw",
+        rawAes.buffer,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+      );
+      const encKeyBuf = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, rsaPub, rawAes);
+      const encKeyB64 = bytesToB64(new Uint8Array(encKeyBuf));
+      ws.send(JSON.stringify({ type: "key", enc_key: encKeyB64 }));
+      encryptionEnabled = true;
+    } catch {
+      aesKeyObj = null;
+      encryptionEnabled = false;
+    }
+    updateEncButton();
+  }
+
+  async function encryptText(plaintext) {
+    const nonce = crypto.getRandomValues(new Uint8Array(12));
+    const encoded = new TextEncoder().encode(plaintext);
+    const ctBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: nonce },
+      aesKeyObj,
+      encoded
+    );
+    return {
+      nonce: bytesToB64(nonce),
+      ct: bytesToB64(new Uint8Array(ctBuf)),
+    };
+  }
+
+  async function decryptText(nonceB64, ctB64) {
+    const nonce = b64ToBytes(nonceB64);
+    const ct = b64ToBytes(ctB64);
+    const ptBuf = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: nonce },
+      aesKeyObj,
+      ct
+    );
+    return new TextDecoder().decode(ptBuf);
+  }
+
+  function updateCryptoDemo(plaintext, wireCipher) {
+    demoPlain.textContent = plaintext || "-";
+    demoPlain.classList.remove("muted");
+    demoCipher.textContent = wireCipher || "(plaintext)";
+    demoCipher.classList.remove("muted");
+  }
+
+  function renderLayerMap(info) {
+    layerMapBody.textContent = "";
+    layerMapBody.classList.remove("muted");
+    const layers = [
+      ["Application", info.enc ? "JSON + AES-256-GCM + CRC32" : "JSON + CRC32 (Plaintext)"],
+      ["Transport", `${info.kind === "TCP" ? "Raw TCP" : "WebSocket/TCP"} (${info.kind === "TCP" ? "55555" : window.location.port || "8000"})`],
+      ["Network", `IPv4 (${window.location.hostname || "127.0.0.1"})`],
+      ["Link", "Ethernet / Loopback (MTU 1500)"],
+    ];
+    for (const [name, val] of layers) {
+      const row = document.createElement("div");
+      row.className = "layer-row";
+      const k = document.createElement("span");
+      k.className = "layer-name";
+      k.textContent = name;
+      const v = document.createElement("span");
+      v.textContent = val;
+      row.appendChild(k);
+      row.appendChild(v);
+      layerMapBody.appendChild(row);
+    }
+  }
 
   function buildWsUrl(path = "/ws") {
     const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -165,7 +322,7 @@
     messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
-  function appendChatMessage({ sender, kind, text, to, isPm = false, isAnnounce = false, ts = null }) {
+  function appendChatMessage({ sender, kind, text, to, isPm = false, isAnnounce = false, ts = null, enc = false }) {
     const row = document.createElement("div");
     if (isAnnounce) {
       row.className = "msg-row announce";
@@ -174,6 +331,14 @@
     } else {
       row.className = "msg-row";
     }
+
+    row.addEventListener("click", () => {
+      for (const el of messagesEl.querySelectorAll(".msg-row.selected")) {
+        el.classList.remove("selected");
+      }
+      row.classList.add("selected");
+      renderLayerMap({ kind: kind || "WS", enc });
+    });
 
     const meta = document.createElement("div");
     meta.className = "msg-meta";
@@ -374,7 +539,7 @@
       socket.send(JSON.stringify({ type: "nick", name: nickname, room }));
     });
 
-    socket.addEventListener("message", (event) => {
+    socket.addEventListener("message", async (event) => {
       recordRawFrame("RX", event.data);
       let msg;
       try {
@@ -387,6 +552,21 @@
         const pong = JSON.stringify({ type: "pong", ts: msg.ts });
         socket.send(pong);
         recordRawFrame("TX", pong);
+        return;
+      }
+
+      if (msg.type === "file_ack") {
+        if (ackResolver) {
+          const resolve = ackResolver;
+          ackResolver = null;
+          resolve(msg);
+        }
+        return;
+      }
+
+      if (msg.type === "key_ack") {
+        encryptionEnabled = Boolean(msg.enabled);
+        updateEncButton();
         return;
       }
 
@@ -407,6 +587,12 @@
         if (!joined) {
           joined = true;
           enterChatScreen();
+          if (msg.pubkey && msg.encryption !== false) {
+            await setupAesKeyExchange(msg.pubkey);
+          } else {
+            encryptionEnabled = false;
+            updateEncButton();
+          }
         } else {
           messagesEl.textContent = "";
           updateHeader();
@@ -428,13 +614,34 @@
           renderUsers(msg.users);
         }
       } else if (msg.type === "chat") {
+        let text = msg.text || "";
+        if (msg.enc && aesKeyObj) {
+          try {
+            text = await decryptText(msg.nonce, msg.ct);
+            updateCryptoDemo(text, msg.ct);
+          } catch {
+            text = "<decryption error>";
+          }
+        } else {
+          updateCryptoDemo(text, null);
+        }
         appendChatMessage({
           sender: msg.sender || "unknown",
           kind: msg.kind || "",
-          text: msg.text || "",
+          text,
           ts: msg.ts || null,
+          enc: Boolean(msg.enc),
         });
       } else if (msg.type === "pm") {
+        let text = msg.text || "";
+        if (msg.enc && aesKeyObj) {
+          try {
+            text = await decryptText(msg.nonce, msg.ct);
+            updateCryptoDemo(text, msg.ct);
+          } catch {
+            text = "<decryption error>";
+          }
+        }
         const peer = msg.sender === myNick ? msg.to : msg.sender;
         if (peer) {
           dmPeers.add(peer);
@@ -443,11 +650,30 @@
         appendChatMessage({
           sender: msg.sender || "unknown",
           kind: msg.kind || "",
-          text: msg.text || "",
+          text,
           to: msg.to || null,
           isPm: true,
           ts: msg.ts || null,
+          enc: Boolean(msg.enc),
         });
+      } else if (msg.type === "file") {
+        const row = document.createElement("div");
+        row.className = "msg-row";
+        const meta = document.createElement("div");
+        meta.className = "msg-meta";
+        const s = document.createElement("span");
+        s.className = "msg-sender";
+        s.textContent = `${msg.sender} shared a file`;
+        meta.appendChild(s);
+        const link = document.createElement("a");
+        link.className = "file-link";
+        link.href = `/uploads/${encodeURIComponent(msg.filename)}`;
+        link.target = "_blank";
+        link.textContent = `${msg.filename} (${msg.size} B)`;
+        row.appendChild(meta);
+        row.appendChild(link);
+        messagesEl.appendChild(row);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
       } else if (msg.type === "announce") {
         appendChatMessage({
           sender: msg.sender || "admin",
@@ -511,17 +737,128 @@
     renderDms();
   });
 
-  composerForm.addEventListener("submit", (e) => {
+  composerForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = msgInput.value.trim();
     if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
-    const payload = activeDmUser
-      ? { type: "chat", to: activeDmUser, text }
-      : { type: "chat", text };
+
+    const crc = crc32Text(text);
+    let payload;
+    if (encryptionEnabled && aesKeyObj) {
+      const enc = await encryptText(text);
+      payload = activeDmUser
+        ? { type: "chat", to: activeDmUser, enc: true, nonce: enc.nonce, ct: enc.ct, crc }
+        : { type: "chat", enc: true, nonce: enc.nonce, ct: enc.ct, crc };
+      updateCryptoDemo(text, enc.ct);
+    } else {
+      payload = activeDmUser
+        ? { type: "chat", to: activeDmUser, text, crc }
+        : { type: "chat", text, crc };
+      updateCryptoDemo(text, null);
+    }
     const raw = JSON.stringify(payload);
     ws.send(raw);
     recordRawFrame("TX", raw);
     msgInput.value = "";
+  });
+
+  encToggleBtn.addEventListener("click", () => {
+    if (!aesKeyObj) return;
+    encryptionEnabled = !encryptionEnabled;
+    updateEncButton();
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "enc_toggle", enabled: encryptionEnabled }));
+    }
+  });
+
+  function waitForAck(timeoutMs = 2500) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        ackResolver = null;
+        reject(new Error("ACK timeout"));
+      }, timeoutMs);
+      ackResolver = (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      };
+    });
+  }
+
+  attachBtn.addEventListener("click", () => fileInput.click());
+
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!file || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const hashBuf = await crypto.subtle.digest("SHA-256", buf);
+    const sha256 = Array.from(new Uint8Array(hashBuf))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+
+    const chunkSize = 1024;
+    const totalChunks = Math.ceil(buf.length / chunkSize);
+    const fileId = Math.random().toString(16).slice(2, 12);
+    const corruptOnce = corruptChk.checked;
+    let corruptedDone = false;
+    let retries = 0;
+
+    fileProgress.hidden = false;
+    fileProgress.textContent = `Starting ${file.name} (${buf.length} B, ${totalChunks} chunks)...`;
+
+    ws.send(JSON.stringify({ type: "file_start", file_id: fileId, filename: file.name, size: buf.length }));
+    try {
+      const startAck = await waitForAck(3000);
+      if (!startAck.ok) {
+        fileProgress.textContent = "File start rejected.";
+        return;
+      }
+    } catch {
+      fileProgress.textContent = "File start ACK timeout.";
+      return;
+    }
+
+    for (let seq = 0; seq < totalChunks; seq++) {
+      const chunk = buf.slice(seq * chunkSize, (seq + 1) * chunkSize);
+      const crc = crc32Bytes(chunk);
+      const b64 = bytesToB64(chunk);
+      let acked = false;
+
+      for (let attempt = 1; attempt <= 5; attempt++) {
+        const sendCrc = (corruptOnce && !corruptedDone) ? ((crc ^ 0xFFFF) >>> 0) : crc;
+        if (corruptOnce && !corruptedDone) {
+          corruptedDone = true;
+        }
+        ws.send(JSON.stringify({ type: "file_chunk", file_id: fileId, seq, data: b64, crc: sendCrc }));
+        try {
+          const ack = await waitForAck(2000);
+          if (ack.seq === seq && ack.ok) {
+            acked = true;
+            fileProgress.textContent = `Chunk ${seq + 1}/${totalChunks} | ACK | CRC ok | retries: ${retries}`;
+            break;
+          }
+          retries++;
+          fileProgress.textContent = `Chunk ${seq + 1}/${totalChunks} | NACK (${ack.reason}) | retries: ${retries}`;
+        } catch {
+          retries++;
+        }
+      }
+      if (!acked) {
+        fileProgress.textContent = `Failed at chunk ${seq + 1}/${totalChunks}.`;
+        return;
+      }
+    }
+
+    ws.send(JSON.stringify({ type: "file_end", file_id: fileId, sha256 }));
+    try {
+      const endAck = await waitForAck(3000);
+      if (endAck.ok) {
+        fileProgress.textContent = `Complete: ${endAck.saved} (${totalChunks}/${totalChunks} chunks, SHA-256 ok, retries: ${retries})`;
+      }
+    } catch {
+      fileProgress.textContent = "Timed out waiting for file_end ACK.";
+    }
   });
 
   protoToggleBtn.addEventListener("click", () => {
