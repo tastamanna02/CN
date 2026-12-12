@@ -6,20 +6,20 @@
   <title>NetChat</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <!-- Auth Screen (Log in / Create account) -->
-  <main id="auth-screen" class="join-screen">
-    <section class="join-card">
-      <div class="join-header">
-        <div class="join-brand">
-          <span id="join-dot" class="status-dot"></span>
+  <!-- Auth Screen (I) -->
+  <main id="auth-screen" class="auth-screen">
+    <section class="auth-card">
+      <div>
+        <div class="auth-brand">
+          <span id="auth-dot" class="status-dot"></span>
           <h1>NetChat</h1>
         </div>
-        <p class="join-subtitle">Chat with anyone, from a browser or a terminal.</p>
-        <p id="join-status-line" class="join-status-line">Server online &middot; 0 people chatting</p>
+        <p class="muted" style="margin-top:4px;">Private messaging across browsers and terminals.</p>
+        <p id="auth-status-line" class="field-hint" style="margin-top:6px;">Server online</p>
       </div>
 
       <div class="auth-tabs" role="tablist">
@@ -27,13 +27,11 @@
         <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">Create account</button>
       </div>
 
-      <!-- Log in Form -->
-      <form id="login-form" class="join-form" novalidate>
+      <form id="login-form" class="form-stack" novalidate>
         <div class="field">
           <label for="login-username">Username</label>
           <input id="login-username" type="text" placeholder="Enter your username" maxlength="20" required autocomplete="username" />
         </div>
-
         <div class="field">
           <label for="login-password">Password</label>
           <div class="pass-wrap">
@@ -41,24 +39,20 @@
             <button id="login-toggle-pw" type="button" class="pw-toggle" aria-label="Show password">Show</button>
           </div>
         </div>
-
         <p id="login-error" class="error-banner" role="alert" hidden></p>
         <button id="login-btn" type="submit" class="btn-primary">Log in</button>
       </form>
 
-      <!-- Create account Form -->
-      <form id="register-form" class="join-form" novalidate hidden>
+      <form id="register-form" class="form-stack" novalidate hidden>
         <div class="field">
           <label for="reg-username">Username</label>
           <input id="reg-username" type="text" placeholder="e.g. alice_99" maxlength="20" required autocomplete="username" />
           <span class="field-hint">3 to 20 letters, numbers or underscore</span>
         </div>
-
         <div class="field">
           <label for="reg-display">Display name <span class="muted">(optional)</span></label>
-          <input id="reg-display" type="text" placeholder="How others see your name" maxlength="30" autocomplete="name" />
+          <input id="reg-display" type="text" placeholder="How friends see your name" maxlength="30" autocomplete="name" />
         </div>
-
         <div class="field">
           <label for="reg-password">Password</label>
           <div class="pass-wrap">
@@ -67,161 +61,184 @@
           </div>
           <span class="field-hint">At least 8 characters</span>
         </div>
-
         <p id="reg-error" class="error-banner" role="alert" hidden></p>
         <button id="reg-btn" type="submit" class="btn-primary">Create account</button>
       </form>
     </section>
   </main>
 
-  <!-- Main Two-Pane Chat Screen -->
+  <!-- Main Shell: 68px Icon Rail | 340px List Pane | 1fr Conversation Pane -->
   <div id="chat-screen" class="chat-screen" hidden>
     <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden>
-      <span class="status-dot reconnecting"></span>
+      <span class="status-dot offline"></span>
       <span id="offline-text">You are offline. Reconnecting...</span>
     </div>
 
     <div id="app-shell" class="app-shell">
-      <!-- Left Pane (360px): Chat List -->
-      <aside class="left-pane" aria-label="Chats">
-        <header class="pane-header">
-          <div class="me-info">
-            <div id="me-avatar" class="avatar sm">?</div>
-            <div class="me-text">
-              <span id="me-name" class="me-name">-</span>
-              <span class="me-status">
-                <span id="me-dot" class="status-dot"></span>
-                <span id="me-status-text">online</span>
-              </span>
-            </div>
-          </div>
+      <!-- 1) Icon Rail -->
+      <nav class="icon-rail" aria-label="Primary navigation">
+        <button id="rail-chats" type="button" class="rail-btn active" aria-label="Chats" title="Chats">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span id="rail-chats-dot" class="rail-dot" hidden></span>
+        </button>
 
-          <div class="header-actions">
-            <button id="new-chat-btn" type="button" class="icon-btn" aria-label="New chat" title="New chat">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M12 5v14M5 12h14"></path>
-              </svg>
-            </button>
-            <button id="left-menu-btn" type="button" class="icon-btn" aria-label="Menu" aria-haspopup="true" aria-expanded="false" title="Menu">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="12" cy="5" r="1.5"></circle>
-                <circle cx="12" cy="12" r="1.5"></circle>
-                <circle cx="12" cy="19" r="1.5"></circle>
-              </svg>
-            </button>
+        <button id="rail-contacts" type="button" class="rail-btn" aria-label="Contacts and requests" title="Contacts">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+            <circle cx="9" cy="7" r="4"></circle>
+            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+          </svg>
+          <span id="rail-contacts-dot" class="rail-dot" hidden></span>
+        </button>
 
-            <div id="new-chat-menu" class="dropdown-menu" role="menu" hidden>
-              <button id="nc-add-contact" type="button" class="menu-item" role="menuitem">New contact</button>
-              <button id="nc-new-group" type="button" class="menu-item" role="menuitem">New group</button>
-              <button id="nc-join-invite" type="button" class="menu-item" role="menuitem">Join with invite</button>
-              <button id="nc-scan-qr" type="button" class="menu-item" role="menuitem">Scan QR</button>
-              <button id="nc-explore" type="button" class="menu-item" role="menuitem">Explore public groups</button>
-            </div>
+        <button id="rail-network" type="button" class="rail-btn" aria-label="Network inspector" title="Network">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </button>
 
-            <div id="left-menu" class="dropdown-menu" role="menu" hidden>
-              <button id="menu-network-btn" type="button" class="menu-item" role="menuitem">Network</button>
-              <button id="menu-settings-btn" type="button" class="menu-item" role="menuitem">Settings</button>
-              <a id="menu-admin-link" href="/admin" target="_blank" class="menu-item" role="menuitem" hidden>Admin dashboard</a>
-              <button id="menu-theme-btn" type="button" class="menu-item" role="menuitem">Theme: System</button>
-              <button id="menu-logout-btn" type="button" class="menu-item danger" role="menuitem">Log out</button>
-            </div>
+        <div class="rail-spacer"></div>
+
+        <button id="rail-settings" type="button" class="rail-btn" aria-label="Settings" title="Settings">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </nav>
+
+      <!-- 2) List Pane (340px) -->
+      <aside class="list-pane" aria-label="Conversations">
+        <header class="list-header">
+          <h1 id="list-title">Chats</h1>
+          <button id="plus-btn" type="button" class="plus-btn" aria-label="New chat" aria-haspopup="true" aria-expanded="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+
+          <div id="plus-menu" class="dropdown-menu" role="menu" hidden>
+            <button id="pm-add-contact" type="button" class="menu-item" role="menuitem">Add contact</button>
+            <button id="pm-my-invite" type="button" class="menu-item" role="menuitem">My invite and QR</button>
+            <button id="pm-scan-invite" type="button" class="menu-item" role="menuitem">Scan or paste invite</button>
+            <button id="pm-create-group" type="button" class="menu-item" role="menuitem">Create a group</button>
+            <button id="pm-explore" type="button" class="menu-item" role="menuitem">Explore public groups</button>
           </div>
         </header>
 
         <div class="search-wrap">
-          <label for="chat-search-input" class="sr-only">Search chats</label>
-          <input id="chat-search-input" type="search" placeholder="Search rooms or people..." autocomplete="off" />
+          <label for="chat-search-input" class="sr-only">Search your chats</label>
+          <input id="chat-search-input" type="search" placeholder="Search your chats" autocomplete="off" />
         </div>
 
-        <section class="online-strip-section" aria-label="Online now">
-          <div class="section-label">Online now</div>
-          <div id="online-strip" class="online-strip"></div>
-        </section>
-
-        <div id="chat-list" class="chat-list" role="listbox" aria-label="Conversations">
+        <div id="chat-list" class="chat-list" role="listbox" aria-label="Your chats">
           <div class="skeleton-row"></div>
           <div class="skeleton-row"></div>
           <div class="skeleton-row"></div>
         </div>
+
+        <footer class="list-footer">
+          <button id="me-footer-btn" type="button" class="me-footer-btn" aria-label="Open settings">
+            <div id="me-avatar" class="avatar sm">?</div>
+            <div class="me-footer-text">
+              <span id="me-display" class="me-footer-name">-</span>
+              <span id="me-username" class="me-footer-user">@-</span>
+            </div>
+          </button>
+        </footer>
       </aside>
 
-      <!-- Right Pane: Active Conversation -->
-      <main class="right-pane">
-        <header class="conv-header">
-          <div id="conv-header-click" class="conv-header-left" style="cursor:pointer;">
-            <button id="mobile-back-btn" type="button" class="icon-btn mobile-back-btn" aria-label="Back to chat list">
+      <!-- 3) Conversation Pane -->
+      <main class="conv-pane">
+        <header id="conv-header" class="conv-header" hidden>
+          <div class="conv-header-left">
+            <button id="mobile-back-btn" type="button" class="icon-btn mobile-back-btn" aria-label="Back to chats">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M19 12H5M12 19l-7-7 7-7"></path>
               </svg>
             </button>
-            <div id="conv-avatar" class="avatar sm">?</div>
-            <div class="conv-title-wrap">
-              <div id="conv-title" class="conv-title">NetChat</div>
-              <div id="conv-subtitle" class="conv-subtitle"></div>
-            </div>
-          </div>
-
-          <div style="display:flex; align-items:center; gap:6px;">
-            <button id="conv-info-btn" type="button" class="btn-secondary" hidden>Info</button>
-            <button id="network-btn" type="button" class="network-btn" aria-label="Open Network drawer">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-              </svg>
-              <span>Network</span>
+            <button id="conv-info-btn" type="button" class="conv-info-trigger" aria-label="Conversation info">
+              <div id="conv-avatar" class="avatar md">?</div>
+              <div class="conv-title-wrap">
+                <span id="conv-title" class="conv-title">NetChat</span>
+                <span id="conv-subtitle" class="conv-subtitle"></span>
+              </div>
             </button>
           </div>
+
+          <button id="network-btn" type="button" class="network-pill-btn" aria-label="Open Network drawer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            <span>Network</span>
+          </button>
         </header>
 
-        <!-- Empty State (no contacts & no rooms) -->
-        <div id="empty-welcome" class="empty-welcome" hidden>
-          <div class="empty-welcome-inner">
-            <h2 id="welcome-heading">Welcome</h2>
-            <p class="muted">Your chats are private. Add people to start a conversation.</p>
-            <div class="action-cards-grid">
+        <!-- Empty State (A) -->
+        <section id="empty-state" class="empty-state" hidden>
+          <div class="empty-inner">
+            <h1 id="welcome-heading">Welcome</h1>
+            <p class="empty-lead">Your chats are private. Add people to start a conversation.</p>
+
+            <div class="cards-2x2">
               <button id="card-add-contact" type="button" class="action-card">
-                <strong>Add contact</strong>
-                <span>Find someone by exact username</span>
+                <div class="avatar" style="background:#0F766E;">+</div>
+                <div class="card-copy">
+                  <strong>Add contact</strong>
+                  <span>Find someone by their exact username</span>
+                </div>
               </button>
               <button id="card-my-invite" type="button" class="action-card">
-                <strong>My invite link and QR</strong>
-                <span>Share a private 24h invite</span>
+                <div class="avatar" style="background:#1D4ED8;">QR</div>
+                <div class="card-copy">
+                  <strong>My invite and QR</strong>
+                  <span>Share your link or let a friend scan</span>
+                </div>
               </button>
               <button id="card-scan-invite" type="button" class="action-card">
-                <strong>Scan QR or paste invite</strong>
-                <span>Accept a contact or group invite</span>
+                <div class="avatar" style="background:#6D28D9;">IN</div>
+                <div class="card-copy">
+                  <strong>Scan or paste invite</strong>
+                  <span>Join a person or a group</span>
+                </div>
               </button>
               <button id="card-create-group" type="button" class="action-card">
-                <strong>Create a group</strong>
-                <span>Start a private or public group</span>
+                <div class="avatar" style="background:#BE185D;">G</div>
+                <div class="card-copy">
+                  <strong>Create a group</strong>
+                  <span>Private by default, invite only</span>
+                </div>
               </button>
             </div>
-            <button id="link-explore-public" type="button" class="link-subtle">Explore public groups</button>
+
+            <button id="link-explore" type="button" class="link-btn-accent">Explore public groups</button>
+            <p class="field-hint">Only your contacts can see when you are online.</p>
           </div>
-        </div>
+        </section>
 
-        <div id="messages-area" class="messages-area" aria-live="polite"></div>
+        <div id="messages-area" class="messages-area" aria-live="polite" hidden></div>
 
-        <button id="scroll-bottom-btn" type="button" class="scroll-bottom-btn" hidden aria-label="Scroll to newest messages">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-            <path d="M12 5v14M19 12l-7 7-7-7"></path>
-          </svg>
-          <span>New messages</span>
-        </button>
+        <button id="scroll-bottom-btn" type="button" class="scroll-bottom-pill" hidden aria-label="Scroll to newest messages">New messages</button>
 
-        <div class="composer-area">
-          <div id="cmd-popup" class="cmd-popup" role="listbox" aria-label="Slash commands" hidden></div>
+        <div id="composer-bar" class="composer-bar" hidden>
+          <div id="cmd-popup" class="cmd-popup" role="listbox" aria-label="Commands" hidden></div>
           <form id="composer-form" class="composer-form">
-            <button id="paperclip-btn" type="button" class="icon-btn" hidden aria-label="Attach file">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+            <button id="attach-btn" type="button" class="icon-btn" hidden aria-label="Attach file">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
               </svg>
             </button>
             <div class="composer-pill">
-              <label for="msg-input" class="sr-only">Message</label>
-              <textarea id="msg-input" rows="1" placeholder="Type a message..."></textarea>
+              <label for="msg-input" class="sr-only">Type a message</label>
+              <textarea id="msg-input" rows="1" placeholder="Type a message"></textarea>
             </div>
-            <button id="send-btn" type="submit" class="send-circle-btn" disabled aria-label="Send message">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <button id="send-btn" type="submit" class="send-btn" disabled aria-label="Send message">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="22" y1="2" x2="11" y2="13"></line>
                 <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
               </svg>
@@ -232,28 +249,25 @@
     </div>
   </div>
 
-  <!-- Right Slide-Over Network Drawer (hidden by default) -->
+  <!-- Network Slide-Over Drawer (J) -->
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
   <aside id="network-drawer" class="network-drawer" aria-label="Network diagnostics" hidden>
     <header class="drawer-header">
-      <div class="drawer-title-row">
+      <div class="drawer-title">
         <h2>Network</h2>
         <span class="live-tag">LIVE</span>
       </div>
-      <button id="drawer-close-btn" type="button" class="icon-btn" aria-label="Close Network drawer">
+      <button id="drawer-close-btn" type="button" class="icon-btn" aria-label="Close">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
+          <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
         </svg>
       </button>
     </header>
-
     <div class="drawer-tabs" role="tablist">
-      <button id="tab-sockets" type="button" class="tab-btn active" role="tab" aria-selected="true">Sockets</button>
-      <button id="tab-protocol" type="button" class="tab-btn" role="tab" aria-selected="false">Protocol</button>
-      <button id="tab-layers" type="button" class="tab-btn" role="tab" aria-selected="false">Layers</button>
+      <button id="tab-sockets" type="button" class="drawer-tab active" role="tab" aria-selected="true">Sockets</button>
+      <button id="tab-protocol" type="button" class="drawer-tab" role="tab" aria-selected="false">Protocol</button>
+      <button id="tab-layers" type="button" class="drawer-tab" role="tab" aria-selected="false">Layers</button>
     </div>
-
     <div id="panel-sockets" class="drawer-body" role="tabpanel">
       <div class="tiles-grid">
         <div class="tile"><span class="tile-label">BACKLOG</span><span id="tile-backlog" class="tile-val">-</span></div>
@@ -261,83 +275,73 @@
         <div class="tile"><span class="tile-label">THREADS</span><span id="tile-threads" class="tile-val">-</span></div>
         <div class="tile"><span class="tile-label">PORT</span><span id="tile-port" class="tile-val">-</span></div>
       </div>
-      <div id="events-list" class="events-list"></div>
+      <div id="events-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
-
     <div id="panel-protocol" class="drawer-body" role="tabpanel" hidden>
-      <div id="proto-list" class="proto-list"></div>
+      <div id="proto-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
-
     <div id="panel-layers" class="drawer-body" role="tabpanel" hidden>
       <p class="muted">Coming in a later step.</p>
     </div>
   </aside>
 
-  <!-- Add Contact Modal -->
+  <!-- Dialog B: Add Contact -->
   <div id="add-contact-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-contact-title">
-      <div class="modal-header">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="add-contact-title">
+      <div class="dialog-header">
         <h2 id="add-contact-title">Add contact</h2>
         <button id="add-contact-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <form id="lookup-form" class="field">
-        <label for="lookup-username">Exact username</label>
-        <div style="display:flex; gap:8px;">
-          <input id="lookup-username" type="text" placeholder="e.g. bob_99" style="flex:1; min-height:44px; padding:8px 12px;" autocomplete="off" />
-          <button type="submit" class="btn-primary">Find</button>
+      <p class="muted">Type their exact username. You cannot browse other users.</p>
+      <form id="lookup-form" class="form-stack">
+        <div class="field">
+          <label for="lookup-username">Exact username</label>
+          <input id="lookup-username" type="text" placeholder="e.g. alice" autocomplete="off" required />
         </div>
+        <button type="submit" class="btn-primary">Search</button>
       </form>
-      <div id="lookup-result" class="lookup-result" hidden></div>
+      <div id="lookup-result" hidden></div>
+      <p class="field-hint">They must accept before you can chat.</p>
     </div>
   </div>
 
-  <!-- Requests Modal -->
-  <div id="requests-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="requests-title">
-      <div class="modal-header">
-        <h2 id="requests-title">Contact requests</h2>
-        <button id="requests-close" type="button" class="icon-btn" aria-label="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-        </button>
-      </div>
-      <div class="section-label">Incoming</div>
-      <div id="incoming-requests-list" class="modal-list"></div>
-      <div class="section-label">Outgoing</div>
-      <div id="outgoing-requests-list" class="modal-list"></div>
-    </div>
-  </div>
-
-  <!-- My Invite / Group Invite QR Modal -->
+  <!-- Dialog C: My Invite & QR -->
   <div id="invite-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="invite-modal-title">
-      <div class="modal-header">
-        <h2 id="invite-modal-title">My invite link and QR</h2>
+    <div class="dialog-card wide" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+      <div class="dialog-header">
+        <h2 id="invite-title">My invite and QR</h2>
         <button id="invite-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <div id="qr-container" class="qr-box"></div>
-      <div class="field">
-        <label for="invite-link-input">Invite link</label>
-        <div style="display:flex; gap:8px;">
-          <input id="invite-link-input" type="text" readonly style="flex:1; min-height:44px; padding:8px 12px;" />
-          <button id="invite-copy-btn" type="button" class="btn-primary">Copy</button>
+      <div class="invite-grid">
+        <div id="qr-container" class="qr-frame"></div>
+        <div class="form-stack">
+          <p class="muted">Anyone with this link or QR can send you a contact request.</p>
+          <div class="field">
+            <label for="invite-link-input">Invite link</label>
+            <div style="display:flex; gap:8px;">
+              <input id="invite-link-input" class="mono-field" type="text" readonly style="flex:1;" />
+              <button id="invite-copy-btn" type="button" class="btn-primary">Copy</button>
+            </div>
+          </div>
+          <p id="invite-meta" class="field-hint">Expires in 24 hours &middot; up to 20 people</p>
+          <div class="dialog-actions" style="justify-content:flex-start;">
+            <button id="invite-reset-btn" type="button" class="btn-secondary">Reset link</button>
+            <button id="invite-scan-other-btn" type="button" class="btn-secondary">Scan someone else</button>
+          </div>
         </div>
-      </div>
-      <p id="invite-expiry" class="field-hint"></p>
-      <div class="modal-actions">
-        <button id="invite-reset-btn" type="button" class="btn-secondary">Reset link</button>
       </div>
     </div>
   </div>
 
-  <!-- Scan QR / Paste Invite Modal -->
+  <!-- Dialog D: Scan or Paste Invite -->
   <div id="scan-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="scan-title">
-      <div class="modal-header">
-        <h2 id="scan-title">Scan QR or paste invite</h2>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+      <div class="dialog-header">
+        <h2 id="scan-title">Scan or paste invite</h2>
         <button id="scan-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
@@ -348,41 +352,41 @@
         <button id="start-camera-btn" type="button" class="btn-secondary">Start camera</button>
         <span class="field-hint">Camera requires https or localhost.</span>
       </div>
-      <form id="paste-invite-form" class="field">
-        <label for="paste-invite-input">Paste invite link or code</label>
-        <div style="display:flex; gap:8px;">
-          <input id="paste-invite-input" type="text" placeholder="/invite/..." style="flex:1; min-height:44px; padding:8px 12px;" autocomplete="off" />
-          <button type="submit" class="btn-primary">Open</button>
+      <form id="paste-invite-form" class="form-stack">
+        <div class="field">
+          <label for="paste-invite-input">Paste invite link or code</label>
+          <input id="paste-invite-input" class="mono-field" type="text" placeholder="/invite/..." autocomplete="off" />
         </div>
+        <button type="submit" class="btn-primary">Continue</button>
       </form>
       <p id="scan-error" class="error-banner" hidden></p>
     </div>
   </div>
 
-  <!-- Create Group Modal -->
+  <!-- Dialog E: Create Group -->
   <div id="create-group-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="create-group-title">
-      <div class="modal-header">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="create-group-title">
+      <div class="dialog-header">
         <h2 id="create-group-title">Create a group</h2>
         <button id="create-group-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <form id="create-group-form" class="join-form">
+      <form id="create-group-form" class="form-stack">
         <div class="field">
           <label for="group-name-input">Group name</label>
-          <input id="group-name-input" type="text" placeholder="e.g. Networking Lab" maxlength="40" required autocomplete="off" />
+          <input id="group-name-input" type="text" maxlength="40" required autocomplete="off" />
         </div>
         <div class="field">
-          <label for="group-desc-input">Description (optional)</label>
-          <input id="group-desc-input" type="text" placeholder="What is this group about?" maxlength="120" autocomplete="off" />
+          <label for="group-desc-input">Description <span class="muted">(optional)</span></label>
+          <input id="group-desc-input" type="text" maxlength="120" autocomplete="off" />
         </div>
         <div class="field">
-          <label for="group-vis-select">Visibility</label>
-          <select id="group-vis-select">
-            <option value="private" selected>Private (invite only)</option>
-            <option value="public">Public (listed in Explore)</option>
-          </select>
+          <label>Visibility</label>
+          <div class="seg-control">
+            <button id="vis-private-btn" type="button" class="seg-btn active">Private</button>
+            <button id="vis-public-btn" type="button" class="seg-btn">Public</button>
+          </div>
         </div>
         <p id="create-group-error" class="error-banner" hidden></p>
         <button type="submit" class="btn-primary">Create group</button>
@@ -390,43 +394,43 @@
     </div>
   </div>
 
-  <!-- Explore Public Groups Modal -->
-  <div id="explore-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="explore-title">
-      <div class="modal-header">
-        <h2 id="explore-title">Public groups</h2>
-        <button id="explore-close" type="button" class="icon-btn" aria-label="Close">
+  <!-- Dialog F: Requests -->
+  <div id="requests-modal" class="modal-backdrop" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="requests-title">
+      <div class="dialog-header">
+        <h2 id="requests-title">Contact requests</h2>
+        <button id="requests-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <div id="explore-list" class="modal-list"></div>
+      <div id="requests-body" class="modal-list"></div>
     </div>
   </div>
 
-  <!-- Group / Contact Info Modal -->
+  <!-- Dialog G: Info (Group or Contact) -->
   <div id="info-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="info-title">
-      <div class="modal-header">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="info-title">
+      <div class="dialog-header">
         <h2 id="info-title">Info</h2>
         <button id="info-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
       <div id="info-body" class="modal-list"></div>
-      <div id="info-actions" class="modal-actions"></div>
+      <div id="info-actions" class="dialog-actions"></div>
     </div>
   </div>
 
-  <!-- Settings Modal -->
+  <!-- Dialog H: Settings -->
   <div id="settings-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="modal-header">
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="dialog-header">
         <h2 id="settings-title">Settings</h2>
         <button id="settings-close" type="button" class="icon-btn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <form id="settings-form" class="join-form">
+      <form id="settings-form" class="form-stack">
         <div class="field">
           <label for="settings-display">Display name</label>
           <input id="settings-display" type="text" maxlength="30" required />
@@ -438,32 +442,67 @@
             <option value="invite_only">Only people with my invite link</option>
           </select>
         </div>
-        <button type="submit" class="btn-primary">Save settings</button>
+        <div class="field">
+          <label for="settings-theme">Theme</label>
+          <select id="settings-theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+        <button type="submit" class="btn-primary">Save</button>
       </form>
-      <div class="section-label" style="margin-top:6px;">Blocked users</div>
+      <div class="field-hint" style="font-weight:600;">Blocked users</div>
       <div id="blocked-list" class="modal-list"></div>
+      <div class="dialog-actions" style="justify-content:space-between;">
+        <a id="settings-admin-link" href="/admin" target="_blank" class="btn-secondary" style="text-decoration:none;" hidden>Admin dashboard</a>
+        <button id="settings-logout-btn" type="button" class="btn-danger">Log out</button>
+      </div>
     </div>
   </div>
 
-  <!-- Invite Confirmation Modal (/invite/<token>) -->
+  <!-- Explore Public Groups Modal -->
+  <div id="explore-modal" class="modal-backdrop" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="explore-title">
+      <div class="dialog-header">
+        <h2 id="explore-title">Explore public groups</h2>
+        <button id="explore-close" type="button" class="icon-btn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div id="explore-list" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Redeem Invite Confirmation Modal (/invite/<token>) -->
   <div id="redeem-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="redeem-title">
-      <h2 id="redeem-title">Accept invite?</h2>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="redeem-title">
+      <div class="dialog-header">
+        <h2 id="redeem-title">Accept invite?</h2>
+        <button id="redeem-close" type="button" class="icon-btn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
       <p id="redeem-desc"></p>
       <p id="redeem-error" class="error-banner" hidden></p>
-      <div class="modal-actions">
+      <div class="dialog-actions">
         <button id="redeem-cancel" type="button" class="btn-secondary">Cancel</button>
         <button id="redeem-accept" type="button" class="btn-primary">Accept</button>
       </div>
     </div>
   </div>
 
-  <!-- Admin Action Confirm Modal -->
+  <!-- Confirm Modal -->
   <div id="confirm-modal" class="modal-backdrop" hidden>
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-      <h2 id="confirm-title">Confirm action</h2>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="dialog-header">
+        <h2 id="confirm-title">Confirm</h2>
+        <button id="confirm-close" type="button" class="icon-btn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
       <p id="confirm-msg"></p>
-      <div class="modal-actions">
+      <div class="dialog-actions">
         <button id="confirm-cancel" type="button" class="btn-secondary">Cancel</button>
         <button id="confirm-ok" type="button" class="btn-danger">Confirm</button>
       </div>
