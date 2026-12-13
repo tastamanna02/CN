@@ -168,10 +168,17 @@ def _clear_failed_logins(ip: str, username: str) -> None:
 
 
 def register_account(
-    username: str, password: str, display_name: str | None = None
+    username: str, password: str, display_name: str | None = None, client_ip: str = "local"
 ) -> dict:
     """Create a new user account; returns user dict or raises AuthError."""
+    from app import admin_service
+
+    if not admin_service.get_setting("registration_open", True):
+        raise AuthError("Registration is closed", status_code=403)
     ukey = validate_username(username)
+    if admin_service.get_setting("maintenance_mode", False) and not (config.ADMIN_USERNAME and ukey == config.ADMIN_USERNAME):
+        msg = admin_service.get_setting("maintenance_message", "") or "Server is in maintenance mode."
+        raise AuthError(msg, status_code=503)
     typed_username = username.strip()
     if db.is_banned(ukey):
         raise AuthError("That username is not available.", status_code=400)
@@ -187,7 +194,9 @@ def register_account(
 
 
 def login_account(username: str, password: str, client_ip: str = "local") -> dict:
-    """Authenticate a user by username and password; enforces bans and rate limit."""
+    """Authenticate a user by username and password; enforces bans, suspensions, maintenance, and rate limit."""
+    from app import admin_service, netstats, permissions
+
     try:
         uname = normalize_username(username)
     except AuthError:
@@ -196,17 +205,27 @@ def login_account(username: str, password: str, client_ip: str = "local") -> dic
         _record_failed_login(client_ip, fallback)
         raise AuthError("Wrong username or password", status_code=401)
 
+    if admin_service.is_username_autolocked(uname):
+        raise AuthError("Too many failed logins. Account locked for 15 minutes.", status_code=429)
     _check_login_rate_limit(client_ip, uname)
 
     user = db.get_user_by_username(uname)
     if user is None or not verify_password(password, user["password_hash"]):
         _record_failed_login(client_ip, uname)
+        admin_service.record_login_attempt(uname, client_ip, False)
+        netstats.record("error", f"failed login ({uname})")
         raise AuthError("Wrong username or password", status_code=401)
 
-    if db.is_banned(uname):
-        raise AuthError("This account is banned", status_code=403)
+    ok_status, status_msg = admin_service.check_and_refresh_user_status(user)
+    if not ok_status:
+        raise AuthError(status_msg, status_code=403)
+
+    if admin_service.get_setting("maintenance_mode", False) and not permissions.is_admin_role(user["role"]):
+        msg = admin_service.get_setting("maintenance_message", "") or "Server is in maintenance mode."
+        raise AuthError(msg, status_code=503)
 
     _clear_failed_logins(client_ip, uname)
+    admin_service.record_login_attempt(uname, client_ip, True)
     return {
         "id": user["id"],
         "username": user["username"],

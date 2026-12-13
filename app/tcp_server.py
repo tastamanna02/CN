@@ -85,6 +85,12 @@ def receive(server: socket.socket) -> None:
             # accept: block until a client completes the TCP 3-way handshake.
             client, address = server.accept()
             addr_str = f"{address[0]}:{address[1]}"
+            from app import admin_service
+            blocked, breason = admin_service.is_ip_blocked(address[0])
+            if blocked:
+                client.sendall(protocol.build("error", text=f"IP blocked: {breason}", message=f"IP blocked: {breason}"))
+                client.close()
+                continue
             print(f"[ACCEPT] Connected with {addr_str}")
             netstats.record("accept", f"from {addr_str}")
 

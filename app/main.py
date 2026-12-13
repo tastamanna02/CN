@@ -15,7 +15,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import auth, config, crypto, db, netstats, protocol, tcp_server
+from app import admin_service, auth, config, crypto, db, netstats, permissions, protocol, tcp_server
+from app.admin_routes import router as admin_router
 from app.auth import SESSION_COOKIE_NAME, SESSION_TTL_SECONDS, AuthError
 from app.filetransfer import UPLOADS_DIR, sanitize_filename
 from app.config import HOST, TCP_BACKLOG, TCP_PORT, WEB_PORT
@@ -58,6 +59,16 @@ app = FastAPI(title="NetChat", lifespan=lifespan)
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
 
+@app.middleware("http")
+async def ip_block_middleware(request: Request, call_next):
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    client_ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "unknown")
+    blocked, reason = admin_service.is_ip_blocked(client_ip)
+    if blocked:
+        return JSONResponse({"detail": f"IP blocked: {reason}"}, status_code=403)
+    return await call_next(request)
+
+
 def _make_ws_sender(websocket: WebSocket, loop: asyncio.AbstractEventLoop):
     """Return a thread-safe send callable bridging sync hub calls to async WebSocket."""
 
@@ -75,6 +86,15 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
     loop = asyncio.get_running_loop()
     client_host = websocket.client.host if websocket.client else "unknown"
+    xff = websocket.headers.get("x-forwarded-for", "").strip()
+    check_ip = xff.split(",")[0].strip() if xff else client_host
+    blocked, breason = admin_service.is_ip_blocked(check_ip)
+    if blocked:
+        await websocket.send_text(
+            protocol.build("error", text=f"IP blocked: {breason}", message=f"IP blocked: {breason}").decode("utf-8").rstrip("\n")
+        )
+        await websocket.close(code=1008)
+        return
     client_port = websocket.client.port if websocket.client else 0
     addr_str = f"{client_host}:{client_port}"
 
@@ -91,11 +111,12 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
         nickname = user["username"]
         display_name = user["display_name"]
-        is_admin = user["role"] == "admin"
+        is_admin = permissions.is_admin_role(user["role"])
 
-        if db.is_banned(nickname):
+        ok_status, status_msg = admin_service.check_and_refresh_user_status(user)
+        if not ok_status:
             await websocket.send_text(
-                protocol.build("ban", text="This account is banned").decode("utf-8").rstrip("\n")
+                protocol.build("ban", text=status_msg).decode("utf-8").rstrip("\n")
             )
             await websocket.close(code=1008)
             return
@@ -300,9 +321,11 @@ async def api_me(request: Request) -> dict:
     user = auth.get_user_from_token(token)
     if user is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    if db.is_banned(user["username"]):
-        raise HTTPException(status_code=403, detail="This account is banned")
+    ok_status, status_msg = admin_service.check_and_refresh_user_status(user)
+    if not ok_status:
+        raise HTTPException(status_code=403, detail=status_msg)
     return {
+        "id": user["id"],
         "username": user["username"],
         "display_name": user["display_name"],
         "role": user["role"],
@@ -318,8 +341,9 @@ def _require_user(request: Request) -> dict:
     user = auth.get_user_from_token(token)
     if user is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    if db.is_banned(user["username"]):
-        raise HTTPException(status_code=403, detail="This account is banned")
+    ok_status, status_msg = admin_service.check_and_refresh_user_status(user)
+    if not ok_status:
+        raise HTTPException(status_code=403, detail=status_msg)
     return user
 
 
@@ -762,7 +786,7 @@ async def api_stats(request: Request) -> dict:
     """Admin-only REST endpoint returning hub connections, totals, and banned names."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = auth.get_user_from_token(token)
-    if user is None or user.get("role") != "admin":
+    if user is None or not permissions.is_admin_role(user.get("role")):
         raise HTTPException(status_code=403, detail="Admin role required")
 
     snap = hub.stats_snapshot()
@@ -787,7 +811,7 @@ async def websocket_admin(websocket: WebSocket) -> None:
     try:
         token = websocket.cookies.get(SESSION_COOKIE_NAME)
         user = auth.get_user_from_token(token)
-        if user is None or user.get("role") != "admin":
+        if user is None or not permissions.is_admin_role(user.get("role")):
             await websocket.send_text(json.dumps({"type": "refuse"}))
             await websocket.close(code=1008)
             return
@@ -831,6 +855,8 @@ async def websocket_admin(websocket: WebSocket) -> None:
     except (WebSocketDisconnect, ProtocolError):
         pass
 
+
+app.include_router(admin_router)
 
 # Mount static frontend after /ws so WebSocket routing takes precedence.
 app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
