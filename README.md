@@ -130,6 +130,22 @@ pytest -v
    Always run `--workers 1` so all WebSocket and TCP clients share one in-memory `ChatHub`.
 5. **Free-tier caveats:** Free plans sleep after inactivity (waking up can take up to a minute), and ephemeral disks reset SQLite (`netchat.db`) and `uploads/` on redeploy.
 
+## Persistent database (Neon PostgreSQL on Render)
+
+Render's free tier uses an ephemeral disk, so SQLite data resets whenever the service restarts or redeploys. To persist accounts, contacts, groups, and messages across redeploys:
+
+1. Create a free PostgreSQL project on **Neon** (`https://neon.tech`). Note that Neon is a separate managed database service from Render.
+2. Copy the PostgreSQL connection string (including `?sslmode=require`).
+3. In your Render Web Service → **Environment**, set:
+   - `DATABASE_URL` = your Neon connection string
+   - `ENABLE_TCP` = `false`
+4. **(Optional) Copy existing local SQLite data to PostgreSQL:**
+   ```powershell
+   $env:DATABASE_URL="postgresql://..."
+   python -m app.migrate_sqlite_to_postgres netchat.db
+   ```
+5. **Verify persistence:** Open `/health` (returns `{"status":"ok","db":"postgres"}`), create an account and send a message, click **Manual Deploy** in Render, then log in again with the same account—your account and message history remain intact.
+
 ## Exposing the Raw TCP Server (`ngrok`)
 
 Free PaaS web hosts route HTTP/TLS through a reverse proxy and cannot expose arbitrary raw TCP ports like `55555`. To expose the raw TCP server externally:
