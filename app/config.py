@@ -30,6 +30,7 @@ ENABLE_TCP: bool = os.getenv("ENABLE_TCP", "true").strip().lower() in (
     "on",
 )
 DB_PATH: str = os.getenv("DB_PATH", "netchat.db").strip() or "netchat.db"
+DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
 
 # Optional username that automatically receives the 'admin' role on registration.
 ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "").strip().lower()
