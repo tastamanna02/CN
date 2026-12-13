@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-DB_PATH = Path("/tmp/netchat/netchat.db") if os.getenv("VERCEL") else Path("netchat.db")
+DB_PATH = Path(os.getenv("DB_PATH", "netchat.db").strip() or "netchat.db")
 _db_lock = threading.Lock()
 
 

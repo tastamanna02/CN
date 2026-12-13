@@ -13,7 +13,7 @@ from pathlib import Path
 from app import config, netstats
 
 CHUNK_SIZE = 1024
-UPLOADS_DIR = Path("/tmp/netchat/uploads") if os.getenv("VERCEL") else Path("uploads")
+UPLOADS_DIR = Path("uploads")
 
 
 def sanitize_filename(raw_name: str) -> str:

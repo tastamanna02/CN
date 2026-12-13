@@ -121,14 +121,14 @@ pytest -v
 ## Deploy on Render or Railway (Web & WebSocket)
 
 1. Push the repository to GitHub (`.env`, `keys/`, `uploads/`, and `*.db` are gitignored).
-2. Create a new Web Service on **Render** or **Railway** pointing to the repo.
-3. Set `ADMIN_PASSWORD` in environment variables.
-4. Use the included `Procfile` start command:
+2. Create a new Web Service on **Render** or **Railway** pointing to the repo. (NetChat requires a long-running Python host for persistent WebSockets and in-memory state — do **not** deploy on serverless platforms like Vercel.)
+3. Set `ENABLE_TCP=false` (raw TCP port `55555` is not exposed on Render) and optionally `ADMIN_USERNAME` / `DB_PATH` in environment variables.
+4. Use the included `Procfile` start command (health check path: `/health`):
    ```
    uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
    ```
    Always run `--workers 1` so all WebSocket and TCP clients share one in-memory `ChatHub`.
-5. **Free-tier caveats:** Free plans sleep after inactivity, and ephemeral disks reset SQLite (`netchat.db`) and `uploads/` on redeploy.
+5. **Free-tier caveats:** Free plans sleep after inactivity (waking up can take up to a minute), and ephemeral disks reset SQLite (`netchat.db`) and `uploads/` on redeploy.
 
 ## Exposing the Raw TCP Server (`ngrok`)
 

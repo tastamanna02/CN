@@ -23,6 +23,13 @@ WEB_PORT: int = (
 )
 TCP_PORT: int = _get_int("TCP_PORT", 55555)
 TCP_BACKLOG: int = _get_int("TCP_BACKLOG", 5)
+ENABLE_TCP: bool = os.getenv("ENABLE_TCP", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+DB_PATH: str = os.getenv("DB_PATH", "netchat.db").strip() or "netchat.db"
 
 # Optional username that automatically receives the 'admin' role on registration.
 ADMIN_USERNAME: str = os.getenv("ADMIN_USERNAME", "").strip().lower()

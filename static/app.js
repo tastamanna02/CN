@@ -7,6 +7,9 @@
   const chatScreen = document.getElementById("chat-screen");
   const authDot = document.getElementById("auth-dot");
   const authStatusLine = document.getElementById("auth-status-line");
+  const authStatusMeta = document.getElementById("auth-status-meta");
+  const authStatusDetailBtn = document.getElementById("auth-status-detail-btn");
+  const authStatusDetail = document.getElementById("auth-status-detail");
   const tabLogin = document.getElementById("tab-login");
   const tabRegister = document.getElementById("tab-register");
   const loginForm = document.getElementById("login-form");
@@ -357,16 +360,78 @@
   }
 
   // --- Auth Screen ---
+  const AUTH_RETRY_BACKOFF_SEC = [2, 4, 8, 15];
+  let authRetryAttempts = 0;
+  let authRetryTimer = null;
+  let authCountdownTimer = null;
+
+  function clearAuthRetryTimers() {
+    if (authRetryTimer) { clearTimeout(authRetryTimer); authRetryTimer = null; }
+    if (authCountdownTimer) { clearInterval(authCountdownTimer); authCountdownTimer = null; }
+  }
+
+  authStatusDetailBtn.addEventListener("click", () => {
+    authStatusDetail.hidden = !authStatusDetail.hidden;
+  });
+
   async function refreshAuthStatus() {
+    clearAuthRetryTimers();
+    if (authScreen.hidden) return;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    let wakingUp = false;
+    let errCode = "Network error";
+
     try {
-      const resp = await fetch("/api/status");
-      if (!resp.ok) throw new Error("unreachable");
-      authDot.className = "status-dot";
-      authStatusLine.textContent = "Server online";
-    } catch {
-      authDot.className = "status-dot offline";
-      authStatusLine.textContent = "Can't reach the server. Retrying...";
+      const resp = await fetch("/api/status", { signal: controller.signal, cache: "no-store" });
+      clearTimeout(timeoutId);
+      if (resp.ok) {
+        authRetryAttempts = 0;
+        authDot.className = "status-dot";
+        authStatusLine.textContent = "Server online";
+        authStatusMeta.hidden = true;
+        authStatusDetail.hidden = true;
+        authStatusDetail.textContent = "";
+        return;
+      }
+      errCode = `HTTP ${resp.status}`;
+      wakingUp = resp.status === 502 || resp.status === 503 || resp.status === 504;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      if (err && err.name === "AbortError") {
+        wakingUp = true;
+        errCode = "Timeout (10s)";
+      } else {
+        errCode = "Network error";
+      }
     }
+
+    authDot.className = "status-dot offline";
+    const prefix = wakingUp
+      ? "Server is waking up (this can take up to a minute on the free plan)."
+      : "Can't reach the server.";
+    const delaySec = AUTH_RETRY_BACKOFF_SEC[Math.min(authRetryAttempts, AUTH_RETRY_BACKOFF_SEC.length - 1)];
+    authRetryAttempts++;
+    authStatusDetail.textContent = errCode;
+    authStatusMeta.hidden = false;
+
+    let remaining = delaySec;
+    authStatusLine.textContent = `${prefix} Retrying in ${remaining}s...`;
+    authCountdownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        authStatusLine.textContent = `${prefix} Retrying in ${remaining}s...`;
+      } else {
+        clearInterval(authCountdownTimer);
+        authCountdownTimer = null;
+      }
+    }, 1000);
+
+    authRetryTimer = setTimeout(() => {
+      authRetryTimer = null;
+      refreshAuthStatus();
+    }, delaySec * 1000);
   }
 
   function switchAuthTab(tab) {

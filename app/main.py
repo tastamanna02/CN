@@ -25,23 +25,33 @@ from app.protocol import ProtocolError
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize SQLite DB, start TCP server and heartbeat thread, clean up on exit."""
-    db.init_db()
-    if os.getenv("VERCEL"):
-        # Vercel serverless functions are ephemeral HTTP handlers (no raw TCP listener).
-        yield
-        return
-    server_socket, _tcp_thread = tcp_server.start_in_background()
+    """Initialize SQLite DB, start TCP server (if enabled) and heartbeat thread, clean up on exit."""
+    try:
+        db.init_db()
+    except Exception as exc:
+        print(f"[STARTUP ERROR] Failed to initialize database at {db.DB_PATH}: {exc}")
+        raise
+
+    server_socket = None
+    if config.ENABLE_TCP:
+        try:
+            server_socket, _tcp_thread = tcp_server.start_in_background()
+        except Exception as exc:
+            print(f"[STARTUP WARNING] TCP server disabled/failed on port {TCP_PORT}: {exc}")
+    else:
+        print("[STARTUP] TCP server disabled (ENABLE_TCP=false)")
+
     stop_heartbeat = threading.Event()
     hub.start_heartbeat(stop_heartbeat, interval_sec=10.0, timeout_sec=20.0)
     try:
         yield
     finally:
         stop_heartbeat.set()
-        try:
-            server_socket.close()
-        except OSError:
-            pass
+        if server_socket is not None:
+            try:
+                server_socket.close()
+            except OSError:
+                pass
 
 
 app = FastAPI(title="NetChat", lifespan=lifespan)
@@ -674,6 +684,12 @@ async def api_remove_room_member(room_id: int, username: str, request: Request) 
     for m in db.get_room_members(room_id):
         hub.send_to(m["username"], protocol.build("member_left", room_id=room_id, room=room["name"], username=target["username"]))
     return {"ok": True}
+
+
+@app.get("/health")
+async def health_check() -> dict:
+    """Public health check endpoint for Render/platform probes."""
+    return {"status": "ok"}
 
 
 @app.get("/api/status")
