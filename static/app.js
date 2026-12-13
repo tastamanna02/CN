@@ -157,6 +157,17 @@
   const replyBarSnippet = document.getElementById("reply-bar-snippet");
   const replyBarClose = document.getElementById("reply-bar-close");
   const protoPauseBtn = document.getElementById("proto-pause-btn");
+  const annBanner = document.getElementById("ann-banner");
+  const annBannerText = document.getElementById("ann-banner-text");
+  const annBannerClose = document.getElementById("ann-banner-close");
+  const reportModal = document.getElementById("report-modal");
+  const reportForm = document.getElementById("report-form");
+  const reportReason = document.getElementById("report-reason");
+  const reportNote = document.getElementById("report-note");
+  const reportFeedback = document.getElementById("report-feedback");
+  let pendingReportPayload = null;
+  let activeAnnId = null;
+
   const settingsReadReceipts = document.getElementById("settings-read-receipts");
   const settingsTyping = document.getElementById("settings-typing");
 
@@ -1043,6 +1054,18 @@
         });
         menu.appendChild(cBtn);
 
+        if (!isOut && m.id) {
+          const repBtn = document.createElement("button");
+          repBtn.type = "button";
+          repBtn.className = "menu-item";
+          repBtn.textContent = "Report";
+          repBtn.addEventListener("click", () => {
+            closeBubbleMenu();
+            openReportModal({ kind: "message", message_id: m.id });
+          });
+          menu.appendChild(repBtn);
+        }
+
         if (isOut && activeChat.kind === "room" && Array.isArray(m.read_by) && m.read_by.length > 0) {
           const rbBtn = document.createElement("button");
           rbBtn.type = "button";
@@ -1823,6 +1846,36 @@
     openDialog(infoModal);
   }
 
+  function openReportModal(payload) {
+    pendingReportPayload = payload;
+    reportReason.value = "spam";
+    reportNote.value = "";
+    reportFeedback.hidden = true;
+    openDialog(reportModal, reportReason);
+  }
+
+  function showAnnouncementBanner(ann) {
+    if (!ann) { annBanner.hidden = true; return; }
+    try {
+      const dismissed = JSON.parse(localStorage.getItem("dismissed_anns") || "[]");
+      if (dismissed.includes(ann.id)) return;
+    } catch {}
+    activeAnnId = ann.id;
+    const prefix = ann.level === "maintenance" ? "[Maintenance] " : (ann.level === "warning" ? "[Notice] " : "");
+    annBanner.style.background = ann.level === "info" ? "var(--accent-soft)" : "#FEF3C7";
+    annBanner.style.color = ann.level === "info" ? "var(--text)" : "#78350F";
+    annBannerText.textContent = `${prefix}${ann.text}`;
+    annBanner.hidden = false;
+  }
+
+  async function loadActiveAnnouncements() {
+    try {
+      const data = await apiJson("/api/announcements/active");
+      const list = data.announcements || [];
+      if (list.length > 0) showAnnouncementBanner(list[0]);
+    } catch {}
+  }
+
   async function openSettingsDialog() {
     settingsDisplay.value = myDisplayName || myNick;
     settingsFindMode.value = myFindMode || "anyone_with_username";
@@ -2182,6 +2235,10 @@
             status: msg.sender === myNick ? "sent" : undefined,
           });
         }
+      } else if (msg.type === "announcement") {
+        showAnnouncementBanner(msg);
+      } else if (msg.type === "warning") {
+        openConfirmModal("Moderator warning", msg.text || "A moderator warned you.", () => {});
       } else if (msg.type === "announce") {
         pushMessageToChat("room", msg.room || "", {
           kind: "announce",
@@ -2219,8 +2276,9 @@
       try { localStorage.setItem("netchat_theme", themeMode); } catch {}
       applyTheme();
     }
-    isAdmin = user.role === "admin";
+    isAdmin = ["moderator", "admin", "owner"].includes(user.role);
     displayNames.set(myNick, myDisplayName);
+    loadActiveAnnouncements();
     connectWebSocket(false);
   }
 
@@ -2418,6 +2476,36 @@
     pendingInviteToken = null;
     try { sessionStorage.removeItem("pending_invite"); } catch {}
     if (window.location.pathname.startsWith("/invite/")) history.replaceState(null, "", "/");
+  });
+  document.getElementById("report-close").addEventListener("click", () => closeDialog(reportModal));
+  document.getElementById("report-cancel").addEventListener("click", () => closeDialog(reportModal));
+  reportForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!pendingReportPayload) return;
+    try {
+      const res = await apiJson("/api/reports", {
+        method: "POST",
+        body: JSON.stringify({ ...pendingReportPayload, reason: reportReason.value, note: reportNote.value.trim() }),
+      });
+      reportFeedback.style.color = "var(--accent)";
+      reportFeedback.textContent = res.message || "Thanks. A moderator will review it.";
+      reportFeedback.hidden = false;
+      setTimeout(() => closeDialog(reportModal), 1200);
+    } catch (err) {
+      reportFeedback.style.color = "var(--danger)";
+      reportFeedback.textContent = err.message;
+      reportFeedback.hidden = false;
+    }
+  });
+  annBannerClose.addEventListener("click", () => {
+    annBanner.hidden = true;
+    if (activeAnnId) {
+      try {
+        const dismissed = JSON.parse(localStorage.getItem("dismissed_anns") || "[]");
+        if (!dismissed.includes(activeAnnId)) dismissed.push(activeAnnId);
+        localStorage.setItem("dismissed_anns", JSON.stringify(dismissed));
+      } catch {}
+    }
   });
   document.getElementById("confirm-close").addEventListener("click", () => { pendingConfirm = null; closeDialog(confirmModal); });
   document.getElementById("confirm-cancel").addEventListener("click", () => { pendingConfirm = null; closeDialog(confirmModal); });
