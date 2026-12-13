@@ -1,13 +1,81 @@
 """SQLite persistence for server-side bans."""
 
 import os
+import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 DB_PATH = Path(os.getenv("DB_PATH", "netchat.db").strip() or "netchat.db")
 _db_lock = threading.Lock()
+_ASCII_USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$", re.ASCII)
+
+
+def _canonical_key(raw: str) -> str:
+    """Normalize a username/ban key via strip + NFKC + casefold."""
+    if not isinstance(raw, str):
+        return ""
+    return unicodedata.normalize("NFKC", raw.strip()).casefold()
+
+
+def _migration_base_key(raw: str) -> str:
+    """Produce a valid ASCII [a-z0-9_]{3,20} key for legacy rows during migration."""
+    key = _canonical_key(raw)
+    if _ASCII_USERNAME_RE.match(key):
+        return key
+    sanitized = re.sub(r"[^a-z0-9_]", "_", key)[:20]
+    while len(sanitized) < 3:
+        sanitized += "_"
+    return sanitized
+
+
+def _migrate_usernames_and_unique_index(conn: sqlite3.Connection) -> None:
+    """Populate username_key, resolve any duplicates safely, and create UNIQUE index."""
+    rows = conn.execute(
+        "SELECT id, username, username_key FROM users ORDER BY id ASC"
+    ).fetchall()
+    seen: set[str] = set()
+    now = time.time()
+    renamed_report: list[str] = []
+
+    for uid, uname, ukey in rows:
+        base = _migration_base_key(uname)
+        if base not in seen:
+            seen.add(base)
+            if ukey != base:
+                conn.execute(
+                    "UPDATE users SET username_key = ? WHERE id = ?",
+                    (base, uid),
+                )
+            continue
+
+        # Duplicate detected: keep oldest account unchanged, rename later duplicate.
+        n = 2
+        while True:
+            suffix = f"_{n}"
+            candidate = f"{base[:20 - len(suffix)]}{suffix}"
+            if candidate not in seen:
+                break
+            n += 1
+        seen.add(candidate)
+        conn.execute(
+            "UPDATE users SET username = ?, username_key = ? WHERE id = ?",
+            (candidate, candidate, uid),
+        )
+        conn.execute(
+            "INSERT INTO migration_log (old_username, new_username, user_id, reason, migrated_at) VALUES (?, ?, ?, ?, ?)",
+            (uname, candidate, uid, "duplicate_username_key", now),
+        )
+        renamed_report.append(f"id={uid}: '{uname}' -> '{candidate}'")
+
+    if renamed_report:
+        print("[MIGRATION] Resolved duplicate usernames:", "; ".join(renamed_report))
+
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_key ON users(username_key)"
+    )
 
 
 def _connect() -> sqlite3.Connection:
@@ -24,6 +92,7 @@ def init_db() -> None:
                 CREATE TABLE IF NOT EXISTS users (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     username TEXT UNIQUE COLLATE NOCASE NOT NULL,
+                    username_key TEXT NOT NULL DEFAULT '',
                     display_name TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'user',
@@ -32,12 +101,30 @@ def init_db() -> None:
                 )
                 """
             )
-            # Safe migration for existing users table lacking find_mode
+            # Safe migration for existing users table lacking find_mode or username_key
             cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "find_mode" not in cols:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN find_mode TEXT NOT NULL DEFAULT 'anyone_with_username'"
                 )
+            if "username_key" not in cols:
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN username_key TEXT NOT NULL DEFAULT ''"
+                )
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS migration_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    old_username TEXT NOT NULL,
+                    new_username TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    reason TEXT NOT NULL,
+                    migrated_at REAL NOT NULL
+                )
+                """
+            )
+            _migrate_usernames_and_unique_index(conn)
 
             conn.execute(
                 """
@@ -225,8 +312,8 @@ def get_recent_messages(room: str, limit: int = 50) -> list[dict]:
 
 
 def add_ban(name: str) -> None:
-    """Persist a banned nickname (normalized to lowercase) in SQLite."""
-    normalized = name.strip().lower()
+    """Persist a banned nickname (canonicalized) in SQLite."""
+    normalized = _canonical_key(name)
     if not normalized:
         return
     with _db_lock:
@@ -239,8 +326,8 @@ def add_ban(name: str) -> None:
 
 
 def is_banned(name: str) -> bool:
-    """Return True if the given nickname is in the SQLite bans table."""
-    normalized = name.strip().lower()
+    """Return True if the given canonicalized nickname is in the SQLite bans table."""
+    normalized = _canonical_key(name)
     if not normalized:
         return False
     with _db_lock:
@@ -263,19 +350,26 @@ def list_bans() -> list[dict]:
 
 
 def create_user(
-    username: str, display_name: str, password_hash: str, role: str = "user"
+    username: str,
+    display_name: str,
+    password_hash: str,
+    role: str = "user",
+    username_key: str | None = None,
 ) -> dict | None:
-    """Insert a new user; return the user dict or None if username is taken."""
+    """Insert a new user in a single transaction; return None on IntegrityError."""
     now = time.time()
+    ukey = _canonical_key(username_key or username)
+    if not _ASCII_USERNAME_RE.match(ukey):
+        return None
     with _db_lock:
         with _connect() as conn:
             try:
                 cur = conn.execute(
                     """
-                    INSERT INTO users (username, display_name, password_hash, role, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO users (username, username_key, display_name, password_hash, role, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (username, display_name, password_hash, role, now),
+                    (username, ukey, display_name, password_hash, role, now),
                 )
                 conn.commit()
                 user_id = cur.lastrowid
@@ -284,6 +378,7 @@ def create_user(
     return {
         "id": user_id,
         "username": username,
+        "username_key": ukey,
         "display_name": display_name,
         "role": role,
         "find_mode": "anyone_with_username",
@@ -292,17 +387,20 @@ def create_user(
 
 
 def get_user_by_username(username: str) -> dict | None:
-    """Fetch a user row (including password_hash) by case-insensitive username."""
+    """Fetch a user row (including password_hash) by canonical username_key."""
+    ukey = _canonical_key(username)
+    if not _ASCII_USERNAME_RE.match(ukey):
+        return None
     with _db_lock:
         with _connect() as conn:
             cur = conn.execute(
                 """
                 SELECT id, username, display_name, password_hash, role, find_mode, created_at
                 FROM users
-                WHERE username = ? COLLATE NOCASE
+                WHERE username_key = ?
                 LIMIT 1
                 """,
-                (username,),
+                (ukey,),
             )
             row = cur.fetchone()
     if row is None:
@@ -351,11 +449,14 @@ def update_user_settings(user_id: int, display_name: str | None = None, find_mod
 
 def set_user_role(username: str, role: str) -> bool:
     """Update a user's role ('user' or 'admin'); return True if a row was updated."""
+    ukey = _canonical_key(username)
+    if not _ASCII_USERNAME_RE.match(ukey):
+        return False
     with _db_lock:
         with _connect() as conn:
             cur = conn.execute(
-                "UPDATE users SET role = ? WHERE username = ? COLLATE NOCASE",
-                (role, username),
+                "UPDATE users SET role = ? WHERE username_key = ?",
+                (role, ukey),
             )
             conn.commit()
             return cur.rowcount > 0
