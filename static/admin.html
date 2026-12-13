@@ -3,88 +3,332 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NetChat — Admin Dashboard</title>
+  <title>NetChat — Admin Panel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
+  <script>
+    try {
+      var t = localStorage.getItem("netchat_theme") || "system";
+      var d = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = d ? "dark" : "light";
+    } catch (e) {}
+  </script>
 </head>
 <body class="admin-body">
-  <main id="admin-auth-screen" class="join-screen">
-    <section class="join-card">
-      <div class="join-header">
-        <div class="join-brand">
-          <span class="status-dot"></span>
-          <h1>NetChat Admin</h1>
-        </div>
-        <p id="admin-auth-msg" class="join-subtitle">Verifying admin session...</p>
+  <main id="admin-auth-screen" class="auth-screen">
+    <section class="auth-card">
+      <div class="auth-brand">
+        <span class="status-dot"></span>
+        <h1>NetChat Admin</h1>
       </div>
-      <p id="admin-auth-error" class="error-banner" hidden></p>
+      <p id="admin-auth-msg" class="muted">Verifying admin permissions...</p>
+      <p id="admin-auth-error" class="error-banner" role="alert" hidden></p>
       <a href="/" class="btn-primary" style="text-align:center; text-decoration:none;">Back to NetChat</a>
     </section>
   </main>
 
-  <div id="admin-dash" class="admin-dash" hidden>
-    <header class="topbar">
-      <div class="topbar-left">
+  <div id="admin-dash" class="admin-layout" hidden>
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-brand">
         <span class="status-dot"></span>
-        <span class="brand-title">NetChat Admin Dashboard</span>
-        <span class="mono-badge">LIVE 1s</span>
+        <span>NetChat Admin</span>
       </div>
-      <div class="topbar-right">
-        <a href="/" class="btn-secondary link-btn">Back to Chat</a>
-      </div>
-    </header>
+      <nav id="admin-nav" class="admin-nav">
+        <button type="button" class="admin-nav-btn active" data-tab="overview">Overview</button>
+        <button type="button" class="admin-nav-btn" data-tab="users">Users</button>
+        <button type="button" class="admin-nav-btn" data-tab="reports">Reports <span id="nav-reports-badge" class="unread-pill" hidden>0</span></button>
+        <button type="button" class="admin-nav-btn" data-tab="groups">Groups</button>
+        <button type="button" class="admin-nav-btn" data-tab="network">Network</button>
+        <button type="button" class="admin-nav-btn" data-tab="security">Security</button>
+        <button type="button" class="admin-nav-btn" data-tab="announcements">Announcements</button>
+        <button type="button" class="admin-nav-btn" data-tab="settings" id="nav-settings-btn" hidden>Settings</button>
+        <button type="button" class="admin-nav-btn" data-tab="audit">Audit log</button>
+        <button type="button" class="admin-nav-btn" data-tab="health">Health</button>
+      </nav>
+    </aside>
 
-    <section class="stats-cards">
-      <div class="stat-card">
-        <span class="tile-label">CONNECTIONS</span>
-        <span id="stat-conns" class="stat-val">0</span>
-      </div>
-      <div class="stat-card">
-        <span class="tile-label">BYTES IN</span>
-        <span id="stat-in" class="stat-val">0</span>
-      </div>
-      <div class="stat-card">
-        <span class="tile-label">BYTES OUT</span>
-        <span id="stat-out" class="stat-val">0</span>
-      </div>
-      <div class="stat-card">
-        <span class="tile-label">AVG LATENCY</span>
-        <span id="stat-lat" class="stat-val">0 ms</span>
-      </div>
-    </section>
+    <div class="admin-main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <strong id="admin-me-name">-</strong>
+          <span id="admin-role-chip" class="mono-badge">-</span>
+        </div>
+        <div class="topbar-right">
+          <button id="admin-theme-btn" type="button" class="btn-secondary" aria-label="Toggle theme">Theme</button>
+          <a href="/" class="btn-secondary link-btn" style="text-decoration:none;">Back to chat</a>
+        </div>
+      </header>
 
-    <section class="admin-panel">
-      <h2>Active Connections</h2>
-      <div class="table-wrap">
-        <table class="conn-table">
-          <thead>
-            <tr>
-              <th scope="col">NICKNAME</th>
-              <th scope="col">TYPE</th>
-              <th scope="col">REMOTE ADDRESS</th>
-              <th scope="col">CONNECTED</th>
-              <th scope="col">IN / OUT</th>
-              <th scope="col">LATENCY</th>
-              <th scope="col">ACTIONS</th>
-            </tr>
-          </thead>
-          <tbody id="conn-tbody"></tbody>
-        </table>
+      <main class="admin-content">
+        <!-- Overview -->
+        <section id="tab-overview" class="admin-section">
+          <div id="overview-cards" class="stats-cards"></div>
+          <div class="admin-charts-grid">
+            <div class="admin-panel"><h2>New users (7d)</h2><div id="chart-users"></div></div>
+            <div class="admin-panel"><h2>Messages per day (7d)</h2><div id="chart-msgs"></div></div>
+            <div class="admin-panel"><h2>Peak connections (7d)</h2><div id="chart-conns"></div></div>
+          </div>
+          <div class="admin-panel">
+            <h2>Recent admin actions</h2>
+            <div id="overview-recent-audit" class="modal-list"></div>
+          </div>
+        </section>
+
+        <!-- Users -->
+        <section id="tab-users" class="admin-section" hidden>
+          <div class="admin-toolbar">
+            <input id="users-search" type="search" placeholder="Search username or display name" />
+            <select id="users-status-filter">
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+              <option value="banned">Banned</option>
+              <option value="deleted">Deleted</option>
+            </select>
+            <select id="users-role-filter">
+              <option value="">All roles</option>
+              <option value="user">User</option>
+              <option value="moderator">Moderator</option>
+              <option value="admin">Admin</option>
+              <option value="owner">Owner</option>
+            </select>
+            <select id="users-sort">
+              <option value="created_desc">Newest</option>
+              <option value="username">Username</option>
+              <option value="last_login">Last login</option>
+            </select>
+          </div>
+          <div class="admin-split">
+            <div class="admin-panel table-wrap" style="flex:2;">
+              <table class="conn-table">
+                <thead>
+                  <tr>
+                    <th scope="col">USERNAME</th>
+                    <th scope="col">DISPLAY</th>
+                    <th scope="col">ROLE</th>
+                    <th scope="col">STATUS</th>
+                    <th scope="col">LAST LOGIN</th>
+                    <th scope="col">REPORTS</th>
+                  </tr>
+                </thead>
+                <tbody id="users-tbody"></tbody>
+              </table>
+              <div class="admin-pager">
+                <button id="users-prev" type="button" class="btn-secondary">Prev</button>
+                <span id="users-page-info" class="muted">Page 1</span>
+                <button id="users-next" type="button" class="btn-secondary">Next</button>
+              </div>
+            </div>
+            <div id="user-detail-panel" class="admin-panel" style="flex:1;" hidden>
+              <h2 id="ud-title">User details</h2>
+              <div id="ud-meta" class="modal-list"></div>
+              <div id="ud-actions" class="dialog-actions" style="flex-wrap:wrap; margin-top:12px;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Reports -->
+        <section id="tab-reports" class="admin-section" hidden>
+          <div class="admin-toolbar">
+            <button type="button" class="btn-secondary rep-filter active" data-rstatus="open">Open</button>
+            <button type="button" class="btn-secondary rep-filter" data-rstatus="in_review">In review</button>
+            <button type="button" class="btn-secondary rep-filter" data-rstatus="resolved">Resolved</button>
+            <button type="button" class="btn-secondary rep-filter" data-rstatus="dismissed">Dismissed</button>
+          </div>
+          <div id="reports-list" class="modal-list"></div>
+        </section>
+
+        <!-- Groups -->
+        <section id="tab-groups" class="admin-section" hidden>
+          <p class="field-hint" style="margin-bottom:10px;">Privacy notice: Message content is not accessible to admins.</p>
+          <div class="admin-toolbar">
+            <input id="groups-search" type="search" placeholder="Filter groups by name" />
+          </div>
+          <div class="admin-split">
+            <div class="admin-panel table-wrap" style="flex:2;">
+              <table class="conn-table">
+                <thead>
+                  <tr>
+                    <th scope="col">NAME</th>
+                    <th scope="col">OWNER</th>
+                    <th scope="col">VISIBILITY</th>
+                    <th scope="col">MEMBERS</th>
+                    <th scope="col">MESSAGES</th>
+                  </tr>
+                </thead>
+                <tbody id="groups-tbody"></tbody>
+              </table>
+            </div>
+            <div id="group-detail-panel" class="admin-panel" style="flex:1;" hidden>
+              <h2 id="gd-title">Group details</h2>
+              <div id="gd-body" class="modal-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Network -->
+        <section id="tab-network" class="admin-section" hidden>
+          <div class="admin-toolbar" style="justify-content:space-between;">
+            <div class="topbar-left">
+              <strong>Live Connections</strong>
+              <span class="live-tag">LIVE</span>
+            </div>
+            <button id="net-pause-btn" type="button" class="btn-secondary">Pause</button>
+          </div>
+          <div class="admin-panel table-wrap">
+            <table class="conn-table">
+              <thead>
+                <tr>
+                  <th scope="col">NICKNAME</th>
+                  <th scope="col">TYPE</th>
+                  <th scope="col">REMOTE ADDRESS</th>
+                  <th scope="col">IN / OUT</th>
+                  <th scope="col">LATENCY</th>
+                  <th scope="col">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody id="conn-tbody"></tbody>
+            </table>
+          </div>
+          <div class="admin-bottom-grid" style="margin-top:16px;">
+            <div class="admin-panel">
+              <h2>IP Blocks</h2>
+              <form id="ip-block-form" class="form-stack" style="margin-bottom:12px;">
+                <input id="ip-block-spec" type="text" placeholder="IP or CIDR (e.g. 203.0.113.5/32)" required />
+                <div style="display:flex; gap:8px;">
+                  <input id="ip-block-hours" type="number" min="0" value="24" style="width:90px;" />
+                  <input id="ip-block-reason" type="text" placeholder="Reason (min 5 chars)" required style="flex:1;" />
+                </div>
+                <button type="submit" class="btn-danger">Block IP</button>
+              </form>
+              <div id="ip-blocks-list" class="modal-list"></div>
+            </div>
+            <div class="admin-panel">
+              <h2>Socket Lifecycle Feed</h2>
+              <div id="net-events-feed" class="server-log" style="max-height:300px; overflow-y:auto;"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Security -->
+        <section id="tab-security" class="admin-section" hidden>
+          <div class="admin-bottom-grid">
+            <div class="admin-panel table-wrap">
+              <h2>Failed Logins (24h)</h2>
+              <table class="conn-table">
+                <thead>
+                  <tr>
+                    <th scope="col">USERNAME</th>
+                    <th scope="col">IP HASH</th>
+                    <th scope="col">ATTEMPTS</th>
+                    <th scope="col">STATUS</th>
+                    <th scope="col">ACTION</th>
+                  </tr>
+                </thead>
+                <tbody id="sec-failed-tbody"></tbody>
+              </table>
+            </div>
+            <div class="admin-panel">
+              <h2>Rate-limit Hits (24h)</h2>
+              <div id="sec-rl-list" class="modal-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Announcements -->
+        <section id="tab-announcements" class="admin-section" hidden>
+          <div class="admin-panel" style="max-width:640px; margin-bottom:16px;">
+            <h2>New System Announcement</h2>
+            <form id="ann-form" class="form-stack">
+              <textarea id="ann-text" rows="2" placeholder="Announcement message..." required></textarea>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <select id="ann-level">
+                  <option value="info">Info (teal)</option>
+                  <option value="warning">Warning (amber)</option>
+                  <option value="maintenance">Maintenance (amber + lock)</option>
+                </select>
+                <button type="submit" class="btn-primary">Publish</button>
+              </div>
+            </form>
+          </div>
+          <div class="admin-panel">
+            <h2>Active & Past Announcements</h2>
+            <div id="ann-list" class="modal-list"></div>
+          </div>
+        </section>
+
+        <!-- Settings (Owner) -->
+        <section id="tab-settings" class="admin-section" hidden>
+          <div class="admin-panel" style="max-width:560px;">
+            <h2>System Settings (Owner only)</h2>
+            <form id="sys-settings-form" class="form-stack">
+              <label class="toggle-row"><input id="sys-reg-open" type="checkbox" /><span>Registration open</span></label>
+              <label class="toggle-row"><input id="sys-maint-mode" type="checkbox" /><span>Maintenance mode</span></label>
+              <div class="field"><label for="sys-maint-msg">Maintenance message</label><input id="sys-maint-msg" type="text" maxlength="200" /></div>
+              <div class="field"><label for="sys-max-file">Max file MB (1-100)</label><input id="sys-max-file" type="number" min="1" max="100" /></div>
+              <div class="field"><label for="sys-rate-limit">Rate limit / sec (1-100)</label><input id="sys-rate-limit" type="number" min="1" max="100" /></div>
+              <div class="field"><label for="sys-inv-hours">Default invite hours (1-720)</label><input id="sys-inv-hours" type="number" min="1" max="720" /></div>
+              <div class="field"><label for="sys-inv-uses">Default invite max uses (1-1000)</label><input id="sys-inv-uses" type="number" min="1" max="1000" /></div>
+              <p id="sys-settings-msg" class="field-hint" hidden></p>
+              <button type="submit" class="btn-primary">Save settings</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- Audit Log -->
+        <section id="tab-audit" class="admin-section" hidden>
+          <div class="admin-toolbar">
+            <input id="audit-actor" type="search" placeholder="Actor" />
+            <input id="audit-action" type="search" placeholder="Action" />
+            <input id="audit-target" type="search" placeholder="Target" />
+            <button id="audit-filter-btn" type="button" class="btn-secondary">Filter</button>
+            <button id="audit-verify-btn" type="button" class="btn-primary">Verify integrity</button>
+            <a href="/api/admin/audit/export.csv" class="btn-secondary link-btn" style="text-decoration:none;">Export CSV</a>
+          </div>
+          <p id="audit-verify-result" class="field-hint" style="margin-bottom:8px;" hidden></p>
+          <div class="admin-panel table-wrap">
+            <table class="conn-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">TIME</th>
+                  <th scope="col">ACTOR</th>
+                  <th scope="col">ACTION</th>
+                  <th scope="col">TARGET</th>
+                  <th scope="col">DETAILS</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Health -->
+        <section id="tab-health" class="admin-section" hidden>
+          <div id="health-cards" class="stats-cards"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Re-auth Modal -->
+  <div id="reauth-modal" class="modal-backdrop" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="reauth-title">
+      <div class="dialog-header">
+        <h2 id="reauth-title">Confirm your password</h2>
+        <button id="reauth-close" type="button" class="icon-btn" aria-label="Close">X</button>
       </div>
-    </section>
-
-    <div class="admin-bottom-grid">
-      <section class="admin-panel">
-        <h2>Banned Names</h2>
-        <ul id="bans-list" class="bans-list"></ul>
-      </section>
-
-      <section class="admin-panel">
-        <h2>Server Log</h2>
-        <div id="server-log" class="server-log"></div>
-      </section>
+      <p class="field-hint">Destructive admin actions require password re-entry (valid 5 minutes).</p>
+      <form id="reauth-form" class="form-stack">
+        <input id="reauth-password" type="password" placeholder="Your password" required />
+        <p id="reauth-error" class="error-banner" hidden></p>
+        <div class="dialog-actions">
+          <button id="reauth-cancel" type="button" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">Verify</button>
+        </div>
+      </form>
     </div>
   </div>
 
