@@ -555,6 +555,62 @@ def _migration_v2_postgres(tx: _Tx) -> None:
     return
 
 
+def _migration_v3_sqlite(tx: _Tx) -> None:
+    u_cols = {r[1] for r in tx.fetchall("PRAGMA table_info(users)")}
+    if "send_read_receipts" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN send_read_receipts INTEGER NOT NULL DEFAULT 1")
+    if "send_typing" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN send_typing INTEGER NOT NULL DEFAULT 1")
+    if "theme_pref" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN theme_pref TEXT NOT NULL DEFAULT 'system'")
+
+    m_cols = {r[1] for r in tx.fetchall("PRAGMA table_info(messages)")}
+    if "reply_to_id" not in m_cols:
+        tx.execute("ALTER TABLE messages ADD COLUMN reply_to_id INTEGER REFERENCES messages(id) ON DELETE SET NULL")
+    if "edited_at" not in m_cols:
+        tx.execute("ALTER TABLE messages ADD COLUMN edited_at REAL")
+    if "client_msg_id" not in m_cols:
+        tx.execute("ALTER TABLE messages ADD COLUMN client_msg_id TEXT")
+
+    tx.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg ON messages (sender, client_msg_id) WHERE client_msg_id IS NOT NULL"
+    )
+    tx.execute(
+        """
+        CREATE TABLE IF NOT EXISTS message_receipts (
+            message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            delivered_at REAL,
+            read_at REAL,
+            PRIMARY KEY (message_id, user_id)
+        )
+        """
+    )
+
+
+def _migration_v3_postgres(tx: _Tx) -> None:
+    statements = [
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS send_read_receipts BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS send_typing BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS theme_pref TEXT NOT NULL DEFAULT 'system'",
+        "ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES messages (id) ON DELETE SET NULL",
+        "ALTER TABLE messages ADD COLUMN IF NOT EXISTS edited_at DOUBLE PRECISION",
+        "ALTER TABLE messages ADD COLUMN IF NOT EXISTS client_msg_id TEXT",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_msg ON messages (sender, client_msg_id) WHERE client_msg_id IS NOT NULL",
+        """
+        CREATE TABLE IF NOT EXISTS message_receipts (
+            message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            delivered_at DOUBLE PRECISION,
+            read_at DOUBLE PRECISION,
+            PRIMARY KEY (message_id, user_id)
+        )
+        """,
+    ]
+    for stmt in statements:
+        tx.execute(stmt)
+
+
 MIGRATIONS = [
     (1, "core tables and indexes", _migration_v1_sqlite, _migration_v1_postgres),
     (
@@ -563,6 +619,7 @@ MIGRATIONS = [
         _migrate_sqlite_legacy_columns_and_duplicates,
         _migration_v2_postgres,
     ),
+    (3, "replies, receipts, and ux settings", _migration_v3_sqlite, _migration_v3_postgres),
 ]
 
 
@@ -593,34 +650,234 @@ def init_db() -> None:
             )
 
 
-# --- Messages & Bans ---
+# --- Messages, Replies, Receipts & Bans ---
 
-def save_message(room: str, sender: str, text: str, ts: float | None = None) -> None:
-    """Persist a chat message for a room."""
-    timestamp = ts if ts is not None else time.time()
-    database.execute(
-        "INSERT INTO messages (room, sender, text, ts) VALUES (%s, %s, %s, %s)",
-        (room, sender, text, timestamp),
+def get_message_by_id(msg_id: int) -> dict | None:
+    """Fetch a single message row by id."""
+    row = database.fetchone(
+        """
+        SELECT m.id, m.room, m.sender, m.text, m.ts, m.reply_to_id, m.edited_at, m.client_msg_id,
+               COALESCE(u.display_name, m.sender)
+        FROM messages m
+        LEFT JOIN users u ON u.username_key = LOWER(m.sender)
+        WHERE m.id = %s
+        LIMIT 1
+        """,
+        (msg_id,),
     )
+    if row is None:
+        return None
+    return {
+        "id": row[0],
+        "room": row[1],
+        "sender": row[2],
+        "text": row[3],
+        "ts": row[4],
+        "reply_to_id": row[5],
+        "edited_at": row[6],
+        "client_msg_id": row[7],
+        "display_name": row[8],
+    }
 
 
-def get_recent_messages(room: str, limit: int = 50) -> list[dict]:
-    """Return the last `limit` messages for a room, ordered oldest to newest."""
+def build_reply_quote(reply_to_id: int | None, expected_room: str) -> dict | None:
+    """Resolve a reply target inside expected_room to {id, sender, display_name, snippet}."""
+    if not reply_to_id:
+        return None
+    target = get_message_by_id(int(reply_to_id))
+    if target is None or target["room"].lower() != expected_room.lower():
+        return None
+    return {
+        "id": target["id"],
+        "sender": target["sender"],
+        "display_name": target["display_name"],
+        "snippet": target["text"][:80],
+    }
+
+
+def save_message(
+    room: str,
+    sender: str,
+    text: str,
+    ts: float | None = None,
+    reply_to_id: int | None = None,
+    client_msg_id: str | None = None,
+) -> dict:
+    """Persist a chat message (deduplicating on sender + client_msg_id) and return its record."""
+    timestamp = ts if ts is not None else time.time()
+    cmsg = client_msg_id.strip() if isinstance(client_msg_id, str) and client_msg_id.strip() else None
+    try:
+        msg_id = database.insert_returning_id(
+            """
+            INSERT INTO messages (room, sender, text, ts, reply_to_id, client_msg_id)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (room, sender, text, timestamp, reply_to_id, cmsg),
+        )
+        return {
+            "id": msg_id,
+            "room": room,
+            "sender": sender,
+            "text": text,
+            "ts": timestamp,
+            "reply_to_id": reply_to_id,
+            "edited_at": None,
+            "client_msg_id": cmsg,
+            "duplicate": False,
+        }
+    except UniqueViolation:
+        if cmsg is not None:
+            row = database.fetchone(
+                "SELECT id, room, sender, text, ts, reply_to_id, edited_at, client_msg_id FROM messages WHERE sender = %s AND client_msg_id = %s LIMIT 1",
+                (sender, cmsg),
+            )
+            if row is not None:
+                return {
+                    "id": row[0],
+                    "room": row[1],
+                    "sender": row[2],
+                    "text": row[3],
+                    "ts": row[4],
+                    "reply_to_id": row[5],
+                    "edited_at": row[6],
+                    "client_msg_id": row[7],
+                    "duplicate": True,
+                }
+        raise
+
+
+def mark_message_delivered(message_id: int, user_id: int, ts: float | None = None) -> bool:
+    """Mark a message delivered to user_id; return True if newly marked."""
+    now = ts if ts is not None else time.time()
+    with database.transaction() as tx:
+        existing = tx.fetchone(
+            "SELECT delivered_at FROM message_receipts WHERE message_id = %s AND user_id = %s",
+            (message_id, user_id),
+        )
+        if existing is not None:
+            if existing[0] is not None:
+                return False
+            tx.execute(
+                "UPDATE message_receipts SET delivered_at = %s WHERE message_id = %s AND user_id = %s",
+                (now, message_id, user_id),
+            )
+            return True
+        tx.execute(
+            "INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at) VALUES (%s, %s, %s, NULL)",
+            (message_id, user_id, now),
+        )
+        return True
+
+
+def mark_messages_read_up_to(
+    room: str, reader_id: int, reader_username: str, up_to_message_id: int, ts: float | None = None
+) -> list[tuple[int, str]]:
+    """Mark unread messages in room (id <= up_to_message_id) read by reader_id; return [(msg_id, sender)]."""
+    now = ts if ts is not None else time.time()
+    marked: list[tuple[int, str]] = []
+    with database.transaction() as tx:
+        rows = tx.fetchall(
+            """
+            SELECT m.id, m.sender
+            FROM messages m
+            LEFT JOIN message_receipts mr ON mr.message_id = m.id AND mr.user_id = %s
+            WHERE m.room = %s
+              AND m.id <= %s
+              AND LOWER(m.sender) != LOWER(%s)
+              AND (mr.read_at IS NULL)
+            ORDER BY m.id ASC
+            """,
+            (reader_id, room, up_to_message_id, reader_username),
+        )
+        for msg_id, sender in rows:
+            tx.execute(
+                """
+                INSERT INTO message_receipts (message_id, user_id, delivered_at, read_at)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (message_id, user_id) DO UPDATE
+                SET delivered_at = COALESCE(message_receipts.delivered_at, EXCLUDED.delivered_at),
+                    read_at = COALESCE(message_receipts.read_at, EXCLUDED.read_at)
+                """,
+                (msg_id, reader_id, now, now),
+            )
+            marked.append((msg_id, sender))
+    return marked
+
+
+def get_message_receipt_status(
+    message_id: int, sender_username: str, is_group: bool, room_id: int | None = None
+) -> dict:
+    """Compute {status: 'sent'|'delivered'|'read', read_by: [...]} for a message."""
     rows = database.fetchall(
         """
-        SELECT room, sender, text, ts
-        FROM messages
-        WHERE room = %s
-        ORDER BY id DESC
+        SELECT u.username, u.display_name, mr.delivered_at, mr.read_at, u.id
+        FROM message_receipts mr
+        JOIN users u ON u.id = mr.user_id
+        WHERE mr.message_id = %s AND LOWER(u.username) != LOWER(%s)
+        ORDER BY mr.read_at ASC
+        """,
+        (message_id, sender_username),
+    )
+    delivered_any = any(r[2] is not None for r in rows)
+    read_by = [
+        {"username": r[0], "display_name": r[1], "read_at": r[3]}
+        for r in rows
+        if r[3] is not None
+    ]
+    if is_group and room_id is not None:
+        members = [
+            m["id"]
+            for m in get_room_members(room_id)
+            if m["username"].lower() != sender_username.lower()
+        ]
+        read_ids = {r[4] for r in rows if r[3] is not None}
+        all_read = bool(members) and all(mid in read_ids for mid in members)
+        status = "read" if all_read else ("delivered" if delivered_any else "sent")
+    else:
+        status = "read" if read_by else ("delivered" if delivered_any else "sent")
+    return {"status": status, "read_by": read_by}
+
+
+def get_recent_messages(
+    room: str,
+    limit: int = 50,
+    viewer_id: int | None = None,
+    viewer_username: str = "",
+    include_receipts: bool = True,
+    is_group: bool = False,
+    room_id: int | None = None,
+) -> list[dict]:
+    """Return the last `limit` messages for a room, ordered oldest to newest, with replies & receipts."""
+    rows = database.fetchall(
+        """
+        SELECT m.id, m.room, m.sender, m.text, m.ts, m.reply_to_id, m.edited_at, m.client_msg_id
+        FROM messages m
+        WHERE m.room = %s
+        ORDER BY m.id DESC
         LIMIT %s
         """,
         (room, limit),
     )
     rows.reverse()
-    return [
-        {"room": r[0], "sender": r[1], "text": r[2], "ts": r[3]}
-        for r in rows
-    ]
+    out: list[dict] = []
+    for r in rows:
+        item: dict[str, Any] = {
+            "id": r[0],
+            "room": r[1],
+            "sender": r[2],
+            "text": r[3],
+            "ts": r[4],
+            "reply_to_id": r[5],
+            "edited_at": r[6],
+            "client_msg_id": r[7],
+            "reply_to": build_reply_quote(r[5], room) if r[5] else None,
+        }
+        if include_receipts and viewer_username and r[2].lower() == viewer_username.lower():
+            rec = get_message_receipt_status(r[0], r[2], is_group=is_group, room_id=room_id)
+            item["status"] = rec["status"]
+            item["read_by"] = rec["read_by"]
+        out.append(item)
+    return out
 
 
 def add_ban(name: str) -> None:
@@ -696,7 +953,8 @@ def get_user_by_username(username: str) -> dict | None:
         return None
     row = database.fetchone(
         """
-        SELECT id, username, display_name, password_hash, role, find_mode, created_at
+        SELECT id, username, display_name, password_hash, role, find_mode, created_at,
+               send_read_receipts, send_typing, theme_pref
         FROM users
         WHERE username_key = %s
         LIMIT 1
@@ -713,13 +971,20 @@ def get_user_by_username(username: str) -> dict | None:
         "role": row[4],
         "find_mode": row[5],
         "created_at": row[6],
+        "send_read_receipts": bool(row[7]),
+        "send_typing": bool(row[8]),
+        "theme_pref": row[9] or "system",
     }
 
 
 def get_user_by_id(user_id: int) -> dict | None:
     """Fetch public user fields by user ID."""
     row = database.fetchone(
-        "SELECT id, username, display_name, role, find_mode FROM users WHERE id = %s LIMIT 1",
+        """
+        SELECT id, username, display_name, role, find_mode,
+               send_read_receipts, send_typing, theme_pref
+        FROM users WHERE id = %s LIMIT 1
+        """,
         (user_id,),
     )
     if row is None:
@@ -730,13 +995,21 @@ def get_user_by_id(user_id: int) -> dict | None:
         "display_name": row[2],
         "role": row[3],
         "find_mode": row[4],
+        "send_read_receipts": bool(row[5]),
+        "send_typing": bool(row[6]),
+        "theme_pref": row[7] or "system",
     }
 
 
 def update_user_settings(
-    user_id: int, display_name: str | None = None, find_mode: str | None = None
+    user_id: int,
+    display_name: str | None = None,
+    find_mode: str | None = None,
+    send_read_receipts: bool | None = None,
+    send_typing: bool | None = None,
+    theme_pref: str | None = None,
 ) -> dict | None:
-    """Update a user's display_name and/or find_mode."""
+    """Update a user's display_name, find_mode, privacy toggles, and/or theme_pref."""
     with database.transaction() as tx:
         if display_name is not None:
             tx.execute(
@@ -747,6 +1020,23 @@ def update_user_settings(
             tx.execute(
                 "UPDATE users SET find_mode = %s WHERE id = %s",
                 (find_mode, user_id),
+            )
+        if send_read_receipts is not None:
+            val = send_read_receipts if database.backend == "postgres" else int(bool(send_read_receipts))
+            tx.execute(
+                "UPDATE users SET send_read_receipts = %s WHERE id = %s",
+                (val, user_id),
+            )
+        if send_typing is not None:
+            val = send_typing if database.backend == "postgres" else int(bool(send_typing))
+            tx.execute(
+                "UPDATE users SET send_typing = %s WHERE id = %s",
+                (val, user_id),
+            )
+        if theme_pref is not None:
+            tx.execute(
+                "UPDATE users SET theme_pref = %s WHERE id = %s",
+                (theme_pref, user_id),
             )
     return get_user_by_id(user_id)
 
@@ -780,7 +1070,8 @@ def get_session_user(token_hash: str) -> dict | None:
     with database.transaction() as tx:
         row = tx.fetchone(
             """
-            SELECT u.id, u.username, u.display_name, u.role, u.find_mode, s.expires_at
+            SELECT u.id, u.username, u.display_name, u.role, u.find_mode, s.expires_at,
+                   u.send_read_receipts, u.send_typing, u.theme_pref
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s
@@ -799,6 +1090,9 @@ def get_session_user(token_hash: str) -> dict | None:
         "display_name": row[2],
         "role": row[3],
         "find_mode": row[4],
+        "send_read_receipts": bool(row[6]),
+        "send_typing": bool(row[7]),
+        "theme_pref": row[8] or "system",
     }
 
 

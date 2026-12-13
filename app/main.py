@@ -307,6 +307,9 @@ async def api_me(request: Request) -> dict:
         "display_name": user["display_name"],
         "role": user["role"],
         "find_mode": user.get("find_mode", "anyone_with_username"),
+        "send_read_receipts": user.get("send_read_receipts", True),
+        "send_typing": user.get("send_typing", True),
+        "theme_pref": user.get("theme_pref", "system"),
     }
 
 
@@ -323,6 +326,9 @@ def _require_user(request: Request) -> dict:
 class SettingsBody(BaseModel):
     display_name: str | None = None
     find_mode: str | None = None
+    send_read_receipts: bool | None = None
+    send_typing: bool | None = None
+    theme_pref: str | None = None
 
 
 class UsernameBody(BaseModel):
@@ -353,12 +359,27 @@ async def api_update_settings(body: SettingsBody, request: Request) -> dict:
         if body.find_mode not in ("anyone_with_username", "invite_only"):
             raise HTTPException(status_code=400, detail="Invalid find_mode")
         fmode = body.find_mode
-    updated = db.update_user_settings(user["id"], display_name=dname, find_mode=fmode)
+    tpref = None
+    if body.theme_pref is not None:
+        if body.theme_pref not in ("light", "dark", "system"):
+            raise HTTPException(status_code=400, detail="Invalid theme_pref")
+        tpref = body.theme_pref
+    updated = db.update_user_settings(
+        user["id"],
+        display_name=dname,
+        find_mode=fmode,
+        send_read_receipts=body.send_read_receipts,
+        send_typing=body.send_typing,
+        theme_pref=tpref,
+    )
     return {
         "username": updated["username"],
         "display_name": updated["display_name"],
         "role": updated["role"],
-        "find_mode": updated["find_mode"],
+        "find_mode": updated.get("find_mode", "anyone_with_username"),
+        "send_read_receipts": updated.get("send_read_receipts", True),
+        "send_typing": updated.get("send_typing", True),
+        "theme_pref": updated.get("theme_pref", "system"),
     }
 
 
@@ -625,22 +646,40 @@ async def api_get_room_members(room_id: int, request: Request) -> dict:
 
 
 @app.get("/api/rooms/{room_id}/messages")
-async def api_get_room_messages(room_id: int, request: Request) -> dict:
+async def api_get_room_messages(room_id: int, request: Request, before_id: int | None = None) -> dict:
     user = _require_user(request)
     room = db.get_room_by_id(room_id)
     if room is None or db.get_room_member_role(room_id, user["id"]) is None:
         raise HTTPException(status_code=403, detail="Members only")
-    return {"messages": db.get_recent_messages(room["name"], 50)}
+    msgs = db.get_recent_messages(
+        room["name"],
+        50,
+        viewer_id=user["id"],
+        viewer_username=user["username"],
+        include_receipts=user.get("send_read_receipts", True),
+        is_group=True,
+        room_id=room_id,
+    )
+    return {"messages": msgs}
 
 
 @app.get("/api/dm/{username}/messages")
-async def api_get_dm_messages(username: str, request: Request) -> dict:
+async def api_get_dm_messages(username: str, request: Request, before_id: int | None = None) -> dict:
     user = _require_user(request)
     target = db.get_user_by_username(username.strip())
     if target is None or not db.are_contacts(user["id"], target["id"]):
         raise HTTPException(status_code=403, detail="Contacts only")
     key = db.dm_room_key(user["username"], target["username"])
-    return {"messages": db.get_recent_messages(key, 50)}
+    include_rec = user.get("send_read_receipts", True) and target.get("send_read_receipts", True)
+    msgs = db.get_recent_messages(
+        key,
+        50,
+        viewer_id=user["id"],
+        viewer_username=user["username"],
+        include_receipts=include_rec,
+        is_group=False,
+    )
+    return {"messages": msgs}
 
 
 @app.post("/api/rooms/{room_id}/invites")
