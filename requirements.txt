@@ -2,3 +2,5 @@ fastapi
 uvicorn[standard]
 python-dotenv
 cryptography
+psycopg[binary]
+psycopg_pool

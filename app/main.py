@@ -701,9 +701,15 @@ async def api_remove_room_member(room_id: int, username: str, request: Request) 
 
 
 @app.get("/health")
-async def health_check() -> dict:
-    """Public health check endpoint for Render/platform probes."""
-    return {"status": "ok"}
+async def health_check() -> JSONResponse:
+    """Public health check endpoint verifying database connectivity."""
+    try:
+        ok = db.health_check()
+    except Exception:
+        ok = False
+    if not ok:
+        return JSONResponse({"status": "error", "detail": "Database unavailable"}, status_code=503)
+    return JSONResponse({"status": "ok", "db": db.backend_name()})
 
 
 @app.get("/api/status")
