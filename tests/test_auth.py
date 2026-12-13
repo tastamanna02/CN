@@ -181,3 +181,129 @@ def test_logout_closes_live_connection_and_relogin_works():
     with c.websocket_connect("/ws") as ws2:
         hello2 = _json.loads(ws2.receive_text())
         assert hello2["type"] == "hello"
+
+
+def test_canonical_username_duplicates_and_lookalikes_rejected():
+    client = TestClient(app)
+    r1 = client.post("/api/register", json={"username": "tasnim", "password": "password123"})
+    assert r1.status_code == 200
+
+    for variant, expected_status in [("Tasnim", 409), (" TASNIM ", 409), ("tasn\u0131m", 400)]:
+        r = client.post("/api/register", json={"username": variant, "password": "password123"})
+        assert r.status_code == expected_status
+
+    # Login works with any case or whitespace
+    for login_variant in ("Tasnim", " tasnim ", "TASNIM"):
+        c = TestClient(app)
+        rl = c.post("/api/login", json={"username": login_variant, "password": "password123"})
+        assert rl.status_code == 200
+
+
+def test_concurrent_registrations_produce_exactly_one_account():
+    import threading
+
+    results = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+
+    def worker():
+        c = TestClient(app)
+        barrier.wait()
+        r = c.post("/api/register", json={"username": "RaceUser", "password": "password123"})
+        with lock:
+            results.append(r.status_code)
+
+    t1 = threading.Thread(target=worker)
+    t2 = threading.Thread(target=worker)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert sorted(results) == [200, 409]
+
+
+def test_reserved_invalid_and_banned_case_variants_rejected():
+    client = TestClient(app)
+    for reserved in ("admin", "ADMIN", "root", "system", "null", "me"):
+        r = client.post("/api/register", json={"username": reserved, "password": "password123"})
+        assert r.status_code == 400
+        assert "not available" in r.json()["detail"].lower()
+
+    for bad in ("a b", "a@b", "a.b", "ab", "alice\u00e9"):
+        r = client.post("/api/register", json={"username": bad, "password": "password123"})
+        assert r.status_code == 400
+
+    # Banned name cannot be re-registered in another case
+    db.add_ban("BannedCase")
+    r_ban = client.post("/api/register", json={"username": "BANNEDCASE", "password": "password123"})
+    assert r_ban.status_code == 400
+    assert "not available" in r_ban.json()["detail"].lower()
+
+
+def test_unique_index_and_safe_duplicate_migration(tmp_path, monkeypatch):
+    import sqlite3
+
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy_db)
+    conn.execute(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'user',
+            created_at REAL NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, 'user', 1.0)",
+        ("Tasnim", "Tasnim 1", "h1"),
+    )
+    conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, 'user', 2.0)",
+        ("tasnim", "Tasnim 2", "h2"),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(db, "DB_PATH", legacy_db)
+    db.init_db()
+    # Running init_db twice must be idempotent
+    db.init_db()
+
+    check = sqlite3.connect(legacy_db)
+    idx = check.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_users_username_key'"
+    ).fetchone()
+    assert idx is not None
+
+    users = check.execute("SELECT id, username, username_key FROM users ORDER BY id").fetchall()
+    assert len(users) == 2
+    assert users[0][2] == "tasnim"
+    assert users[1][1] == "tasnim_2" and users[1][2] == "tasnim_2"
+
+    logs = check.execute("SELECT old_username, new_username, user_id FROM migration_log").fetchall()
+    assert logs == [("tasnim", "tasnim_2", 2)]
+    check.close()
+
+
+def test_username_available_endpoint_and_tcp_register():
+    client = TestClient(app)
+    r_ok = client.get("/api/username-available?u=fresh_name")
+    assert r_ok.status_code == 200
+    assert r_ok.json()["available"] is True
+
+    r_res = client.get("/api/username-available?u=admin")
+    assert r_res.status_code == 200
+    assert r_res.json()["available"] is False
+
+    # TCP register path uses auth.register_account
+    assert client.post("/api/register", json={"username": "tcp_dup", "password": "password123"}).status_code == 200
+    try:
+        auth.register_account("TCP_DUP", "password123")
+        assert False, "Expected AuthError"
+    except auth.AuthError as exc:
+        assert exc.status_code == 409

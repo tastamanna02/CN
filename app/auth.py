@@ -113,10 +113,9 @@ def normalize_username(raw: str) -> str:
 
 def validate_username(username: str) -> str:
     """Validate and canonicalize a new username, rejecting reserved names."""
-    canonical = normalize_username(username)
-    if canonical in RESERVED_USERNAMES:
+    if isinstance(username, str) and unicodedata.normalize("NFKC", username.strip()).casefold() in RESERVED_USERNAMES:
         raise AuthError("That username is not available.", status_code=400)
-    return canonical
+    return normalize_username(username)
 
 
 def validate_display_name(display_name: str | None, fallback_username: str) -> str:
@@ -172,15 +171,16 @@ def register_account(
     username: str, password: str, display_name: str | None = None
 ) -> dict:
     """Create a new user account; returns user dict or raises AuthError."""
-    uname = validate_username(username)
-    if db.is_banned(uname):
+    ukey = validate_username(username)
+    typed_username = username.strip()
+    if db.is_banned(ukey):
         raise AuthError("That username is not available.", status_code=400)
-    dname = validate_display_name(display_name, uname)
+    dname = validate_display_name(display_name, typed_username)
     pwd = validate_password(password)
 
-    role = "admin" if config.ADMIN_USERNAME and uname == config.ADMIN_USERNAME else "user"
+    role = "admin" if config.ADMIN_USERNAME and ukey == config.ADMIN_USERNAME else "user"
     pw_hash = hash_password(pwd)
-    user = db.create_user(uname, dname, pw_hash, role=role, username_key=uname)
+    user = db.create_user(typed_username, dname, pw_hash, role=role, username_key=ukey)
     if user is None:
         raise AuthError("That username is taken", status_code=409)
     return user
