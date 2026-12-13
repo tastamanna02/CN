@@ -8,6 +8,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
+  <script>
+    try {
+      var t = localStorage.getItem("netchat_theme") || "system";
+      var d = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.dataset.theme = d ? "dark" : "light";
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <!-- Auth Screen (I) -->
@@ -87,6 +94,7 @@
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           </svg>
           <span id="rail-chats-dot" class="rail-dot" hidden></span>
+          <span class="rail-label">Chats</span>
         </button>
 
         <button id="rail-contacts" type="button" class="rail-btn" aria-label="Contacts and requests" title="Contacts">
@@ -97,12 +105,14 @@
             <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
           </svg>
           <span id="rail-contacts-dot" class="rail-dot" hidden></span>
+          <span class="rail-label">Contacts</span>
         </button>
 
         <button id="rail-network" type="button" class="rail-btn" aria-label="Network inspector" title="Network">
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
           </svg>
+          <span class="rail-label">Network</span>
         </button>
 
         <div class="rail-spacer"></div>
@@ -112,6 +122,7 @@
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
+          <span class="rail-label">Settings</span>
         </button>
       </nav>
 
@@ -226,10 +237,22 @@
         </section>
 
         <div id="messages-area" class="messages-area" aria-live="polite" hidden></div>
+        <div id="typing-sr-status" class="sr-only" aria-live="polite"></div>
 
         <button id="scroll-bottom-btn" type="button" class="scroll-bottom-pill" hidden aria-label="Scroll to newest messages">New messages</button>
 
         <div id="composer-bar" class="composer-bar" hidden>
+          <div id="reply-bar" class="reply-bar" hidden>
+            <div class="reply-bar-body">
+              <span id="reply-bar-sender" class="reply-bar-sender"></span>
+              <span id="reply-bar-snippet" class="reply-bar-snippet"></span>
+            </div>
+            <button id="reply-bar-close" type="button" class="icon-btn" aria-label="Cancel reply">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
           <div id="cmd-popup" class="cmd-popup" role="listbox" aria-label="Commands" hidden></div>
           <form id="composer-form" class="composer-form">
             <button id="attach-btn" type="button" class="icon-btn" hidden aria-label="Attach file">
@@ -283,6 +306,9 @@
       <div id="events-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
     <div id="panel-protocol" class="drawer-body" role="tabpanel" hidden>
+      <div style="display:flex; justify-content:flex-end; margin-bottom:4px;">
+        <button id="proto-pause-btn" type="button" class="btn-secondary" style="min-height:32px; padding:4px 12px; font-size:12px;">Pause</button>
+      </div>
       <div id="proto-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
     <div id="panel-layers" class="drawer-body" role="tabpanel" hidden>
@@ -454,6 +480,17 @@
             <option value="light">Light</option>
             <option value="dark">Dark</option>
           </select>
+        </div>
+        <div class="field" style="gap:8px;">
+          <label class="toggle-row">
+            <input id="settings-read-receipts" type="checkbox" checked />
+            <span>Read receipts</span>
+          </label>
+          <label class="toggle-row">
+            <input id="settings-typing" type="checkbox" checked />
+            <span>Typing indicator</span>
+          </label>
+          <span class="field-hint">If you turn these off, you won't see them from others either.</span>
         </div>
         <button type="submit" class="btn-primary">Save</button>
       </form>

@@ -151,9 +151,20 @@
   // State
   let ws = null;
   let eventsWs = null;
+  const typingSrStatus = document.getElementById("typing-sr-status");
+  const replyBar = document.getElementById("reply-bar");
+  const replyBarSender = document.getElementById("reply-bar-sender");
+  const replyBarSnippet = document.getElementById("reply-bar-snippet");
+  const replyBarClose = document.getElementById("reply-bar-close");
+  const protoPauseBtn = document.getElementById("proto-pause-btn");
+  const settingsReadReceipts = document.getElementById("settings-read-receipts");
+  const settingsTyping = document.getElementById("settings-typing");
+
   let myNick = "";
   let myDisplayName = "";
   let myFindMode = "anyone_with_username";
+  let mySendReadReceipts = true;
+  let mySendTyping = true;
   let isAdmin = false;
   let railMode = "chats"; // "chats" | "contacts"
   let activeChat = null; // null | { kind: "room"|"dm", id: string, roomId?: number }
@@ -162,6 +173,11 @@
   let reconnectAttempts = 0;
   let reconnectTimer = null;
   let lastTypingSent = 0;
+  let typingStopTimer = null;
+  let lastSrTypingAt = 0;
+  let replyTarget = null;
+  let protoPaused = false;
+  let openBubbleMenuEl = null;
   let cmdActiveIndex = 0;
   let pendingConfirm = null;
   let themeMode = "system";
@@ -178,6 +194,7 @@
   const displayNames = new Map();
   const chatStore = new Map();
   const typingTimers = new Map();
+  const typingByChat = new Map(); // convKey -> Map(username -> timeoutId)
   const recentRawFrames = [];
 
   if (window.location.pathname.startsWith("/invite/")) {
@@ -553,7 +570,17 @@
       bottom.className = "chat-row-bottom";
       const prevEl = document.createElement("span");
       prevEl.className = "chat-row-preview";
-      if (item.preview) {
+      const convTypers = typingByChat.get(`${item.kind}:${item.id.toLowerCase()}`);
+      if (convTypers && convTypers.size > 0) {
+        prevEl.textContent = "typing...";
+        prevEl.style.color = "var(--accent)";
+        prevEl.style.fontWeight = "600";
+      } else if (item.preview) {
+        if (item.lastMine && item.lastStatus) {
+          const tick = makeTickSvg(item.lastStatus);
+          tick.style.marginRight = "4px";
+          bottom.appendChild(tick);
+        }
         prevEl.textContent = item.preview;
       } else if (item.kind === "room") {
         const rmeta = roomsMap.get(item.id.toLowerCase());
@@ -620,14 +647,112 @@
     updateConversationSubtitle();
   }
 
+  function makeTickSvg(status) {
+    const span = document.createElement("span");
+    const isRead = status === "read";
+    const isDeliv = status === "delivered";
+    span.className = `tick-icon${isRead ? " read" : ""}`;
+    const label = isRead ? "Read" : (isDeliv ? "Delivered" : "Sent");
+    span.setAttribute("aria-label", label);
+    span.title = label;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", isDeliv || isRead ? "16" : "13");
+    svg.setAttribute("height", "12");
+    svg.setAttribute("viewBox", isDeliv || isRead ? "0 0 20 14" : "0 0 14 14");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    const p1 = document.createElementNS(svgNS, "polyline");
+    p1.setAttribute("points", "1.5 7.5 5 11 12.5 3");
+    svg.appendChild(p1);
+    if (isDeliv || isRead) {
+      const p2 = document.createElementNS(svgNS, "polyline");
+      p2.setAttribute("points", "7.5 7.5 11 11 18.5 3");
+      svg.appendChild(p2);
+    }
+    span.appendChild(svg);
+    return span;
+  }
+
+  function updateDocumentTitle() {
+    let totalUnread = 0;
+    for (const c of chatStore.values()) totalUnread += c.unread || 0;
+    document.title = (document.hidden && totalUnread > 0) ? `(${totalUnread}) NetChat` : "NetChat";
+  }
+
+  function setReplyTarget(m) {
+    if (!m || !m.id) return;
+    const sName = displayNames.get(m.sender) || m.sender;
+    replyTarget = {
+      id: m.id,
+      sender: m.sender,
+      display_name: sName,
+      snippet: String(m.text || "").slice(0, 80),
+    };
+    replyBarSender.textContent = sName;
+    replyBarSender.style.color = senderNameColor(m.sender);
+    replyBarSnippet.textContent = replyTarget.snippet;
+    replyBar.hidden = false;
+    msgInput.focus();
+  }
+
+  function clearReplyTarget() {
+    replyTarget = null;
+    replyBar.hidden = true;
+    replyBarSender.textContent = "";
+    replyBarSnippet.textContent = "";
+  }
+
+  function jumpToMessage(msgId) {
+    const el = messagesArea.querySelector(`[data-msg-id="${msgId}"]`);
+    if (!el) return;
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    el.classList.add("highlight-msg");
+    setTimeout(() => el.classList.remove("highlight-msg"), 1500);
+  }
+
+  function sendReadIfVisible() {
+    if (!activeChat || document.hidden || !mySendReadReceipts) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    const chat = ensureChat(activeChat.kind, activeChat.id, activeChat.roomId);
+    let maxId = 0;
+    for (const m of chat.messages) {
+      if (m.id && m.sender !== myNick && m.id > maxId) maxId = m.id;
+    }
+    if (maxId > (chat.lastSentReadId || 0)) {
+      chat.lastSentReadId = maxId;
+      const pkt = activeChat.kind === "dm"
+        ? { type: "read", to: activeChat.id, up_to_message_id: maxId }
+        : { type: "read", room: activeChat.id, up_to_message_id: maxId };
+      const raw = JSON.stringify(pkt);
+      ws.send(raw);
+      recordRawFrame("TX", raw);
+    }
+  }
+
   function updateConversationSubtitle() {
     if (!activeChat) return;
-    const typingUsers = Array.from(typingTimers.keys());
+    const convKey = `${activeChat.kind}:${activeChat.id.toLowerCase()}`;
+    const activeMap = typingByChat.get(convKey);
+    const typingUsers = activeMap ? Array.from(activeMap.keys()) : [];
     if (typingUsers.length > 0) {
       convSubtitle.className = "conv-subtitle typing";
-      convSubtitle.textContent = activeChat.kind === "room"
-        ? `${displayNames.get(typingUsers[0]) || typingUsers[0]} is typing...`
-        : "typing...";
+      if (activeChat.kind === "dm") {
+        convSubtitle.textContent = "typing...";
+      } else if (typingUsers.length === 1) {
+        convSubtitle.textContent = `${displayNames.get(typingUsers[0]) || typingUsers[0]} is typing...`;
+      } else if (typingUsers.length === 2) {
+        const n1 = displayNames.get(typingUsers[0]) || typingUsers[0];
+        const n2 = displayNames.get(typingUsers[1]) || typingUsers[1];
+        convSubtitle.textContent = `${n1} and ${n2} are typing...`;
+      } else {
+        convSubtitle.textContent = `${typingUsers.length} people are typing...`;
+      }
       return;
     }
     convSubtitle.className = "conv-subtitle";
@@ -648,13 +773,22 @@
     }
   }
 
-  async function selectChat(kind, id) {
+  async function selectChat(kind, id, skipHash = false) {
     const rmeta = kind === "room" ? roomsMap.get(id.toLowerCase()) : null;
     const chat = ensureChat(kind, id, rmeta ? rmeta.id : null);
+    const prevUnreadCount = chat.unread || 0;
     chat.unread = 0;
+    clearReplyTarget();
     activeChat = { kind, id: rmeta ? rmeta.name : id, roomId: chat.roomId };
+    if (!skipHash) {
+      const targetHash = `#/chat/${kind}/${encodeURIComponent(activeChat.id)}`;
+      if (window.location.hash !== targetHash) {
+        try { history.pushState({ chat: activeChat }, "", targetHash); } catch {}
+      }
+    }
     syncConversationVisibility();
     renderListPane();
+    updateDocumentTitle();
 
     if (kind === "room" && chat.roomId && !roomMembersCache.has(chat.roomId)) {
       apiJson(`/api/rooms/${chat.roomId}/members`)
@@ -672,17 +806,25 @@
           : `/api/dm/${encodeURIComponent(id)}/messages`;
         const data = await apiJson(url);
         chat.messages = (data.messages || []).map((m) => ({
+          id: m.id,
           kind: "msg",
           sender: m.sender,
           transport: "WS",
           text: m.text,
           ts: m.ts,
+          reply_to_id: m.reply_to_id || null,
+          reply_to: m.reply_to || null,
+          status: m.status || "sent",
+          read_by: m.read_by || [],
+          client_msg_id: m.client_msg_id || null,
         }));
         chat.historyLoaded = true;
       } catch {}
     }
 
-    renderActiveMessages();
+    renderActiveMessages(prevUnreadCount);
+    if (prevUnreadCount === 0) chat.firstUnreadId = null;
+    sendReadIfVisible();
     appShell.classList.add("mobile-chat-open");
     msgInput.focus();
   }
@@ -691,8 +833,16 @@
     return messagesArea.scrollHeight - messagesArea.scrollTop - messagesArea.clientHeight < 64;
   }
 
-  function renderActiveMessages() {
+  function closeBubbleMenu() {
+    if (openBubbleMenuEl) {
+      openBubbleMenuEl.remove();
+      openBubbleMenuEl = null;
+    }
+  }
+
+  function renderActiveMessages(unreadBannerCount = 0) {
     if (!activeChat) return;
+    closeBubbleMenu();
     const chat = ensureChat(activeChat.kind, activeChat.id, activeChat.roomId);
     messagesArea.textContent = "";
 
@@ -707,7 +857,15 @@
 
     let lastDate = null;
     let lastSender = null;
+    let dividerEl = null;
     for (const m of chat.messages) {
+      if (unreadBannerCount > 0 && chat.firstUnreadId && m.id === chat.firstUnreadId && !dividerEl) {
+        dividerEl = document.createElement("div");
+        dividerEl.className = "unread-divider";
+        dividerEl.textContent = `${unreadBannerCount} unread message${unreadBannerCount === 1 ? "" : "s"}`;
+        messagesArea.appendChild(dividerEl);
+      }
+
       const dLabel = formatDateLabel(m.ts);
       if (dLabel !== lastDate) {
         lastDate = dLabel;
@@ -767,27 +925,223 @@
         group.appendChild(senderRow);
       }
 
+      const rowWrap = document.createElement("div");
+      rowWrap.className = "bubble-row-wrap";
+
       const bubble = document.createElement("div");
       bubble.className = "bubble";
+      bubble.tabIndex = 0;
+      if (m.id) bubble.dataset.msgId = String(m.id);
+
+      if (m.reply_to) {
+        const qBtn = document.createElement("button");
+        qBtn.type = "button";
+        qBtn.className = "reply-quote";
+        const qSender = document.createElement("span");
+        qSender.className = "reply-quote-sender";
+        qSender.style.color = senderNameColor(m.reply_to.sender || "");
+        qSender.textContent = m.reply_to.display_name || m.reply_to.sender || "Unknown";
+        const qSnip = document.createElement("span");
+        qSnip.className = "reply-quote-snippet";
+        qSnip.textContent = m.reply_to.snippet || "";
+        qBtn.appendChild(qSender);
+        qBtn.appendChild(qSnip);
+        qBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          jumpToMessage(m.reply_to.id);
+        });
+        bubble.appendChild(qBtn);
+      } else if (m.reply_to_id) {
+        const qDead = document.createElement("div");
+        qDead.className = "reply-quote";
+        const qSnip = document.createElement("span");
+        qSnip.className = "reply-quote-snippet";
+        qSnip.textContent = "Original message unavailable";
+        qDead.appendChild(qSnip);
+        bubble.appendChild(qDead);
+      }
+
       const textDiv = document.createElement("div");
       textDiv.setAttribute("dir", "auto");
       appendSafeTextWithLinks(textDiv, m.text);
+      bubble.appendChild(textDiv);
+
+      const meta = document.createElement("div");
+      meta.className = "bubble-meta";
       const timeSpan = document.createElement("span");
       timeSpan.className = "bubble-time";
       timeSpan.textContent = formatTime(m.ts);
-      bubble.appendChild(textDiv);
-      bubble.appendChild(timeSpan);
-      group.appendChild(bubble);
+      meta.appendChild(timeSpan);
+      if (isOut) {
+        if (m.status === "failed") {
+          const failBtn = document.createElement("button");
+          failBtn.type = "button";
+          failBtn.className = "send-failed-btn";
+          failBtn.textContent = "! Tap to retry";
+          failBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (!ws || ws.readyState !== WebSocket.OPEN) return;
+            m.status = "sending";
+            const pkt = activeChat.kind === "dm"
+              ? { type: "chat", to: activeChat.id, text: m.text, client_msg_id: m.client_msg_id, reply_to: m.reply_to ? m.reply_to.id : undefined }
+              : { type: "chat", room: activeChat.id, text: m.text, client_msg_id: m.client_msg_id, reply_to: m.reply_to ? m.reply_to.id : undefined };
+            ws.send(JSON.stringify(pkt));
+            renderActiveMessages();
+          });
+          meta.appendChild(failBtn);
+        } else {
+          meta.appendChild(makeTickSvg(m.status || "sent"));
+        }
+      }
+      bubble.appendChild(meta);
+
+      // Mobile swipe-to-reply (50px threshold)
+      let touchStartX = 0;
+      let touchStartY = 0;
+      bubble.addEventListener("touchstart", (ev) => {
+        if (ev.touches.length !== 1) return;
+        touchStartX = ev.touches[0].clientX;
+        touchStartY = ev.touches[0].clientY;
+      }, { passive: true });
+      bubble.addEventListener("touchmove", (ev) => {
+        if (!touchStartX || ev.touches.length !== 1) return;
+        const dx = ev.touches[0].clientX - touchStartX;
+        const dy = Math.abs(ev.touches[0].clientY - touchStartY);
+        if (dx > 12 && dy < 30) {
+          bubble.style.transform = `translateX(${Math.min(60, dx)}px)`;
+        }
+      }, { passive: true });
+      bubble.addEventListener("touchend", (ev) => {
+        const dx = ev.changedTouches[0].clientX - touchStartX;
+        bubble.style.transform = "";
+        touchStartX = 0;
+        if (dx >= 50 && m.id) setReplyTarget(m);
+      });
+
+      const openMenu = (ev) => {
+        ev.stopPropagation();
+        closeBubbleMenu();
+        const menu = document.createElement("div");
+        menu.className = "bubble-menu";
+        menu.setAttribute("role", "menu");
+
+        if (m.id) {
+          const rBtn = document.createElement("button");
+          rBtn.type = "button";
+          rBtn.className = "menu-item";
+          rBtn.textContent = "Reply";
+          rBtn.addEventListener("click", () => { closeBubbleMenu(); setReplyTarget(m); });
+          menu.appendChild(rBtn);
+        }
+        const cBtn = document.createElement("button");
+        cBtn.type = "button";
+        cBtn.className = "menu-item";
+        cBtn.textContent = "Copy";
+        cBtn.addEventListener("click", () => {
+          closeBubbleMenu();
+          if (navigator.clipboard) navigator.clipboard.writeText(m.text || "").catch(() => {});
+        });
+        menu.appendChild(cBtn);
+
+        if (isOut && activeChat.kind === "room" && Array.isArray(m.read_by) && m.read_by.length > 0) {
+          const rbBtn = document.createElement("button");
+          rbBtn.type = "button";
+          rbBtn.className = "menu-item";
+          rbBtn.textContent = `Read by (${m.read_by.length})`;
+          rbBtn.addEventListener("click", () => {
+            closeBubbleMenu();
+            const names = m.read_by.map((r) => `${r.display_name || r.username} (@${r.username})`).join(", ");
+            openConfirmModal("Read by", names, () => {});
+          });
+          menu.appendChild(rbBtn);
+        }
+
+        rowWrap.appendChild(menu);
+        openBubbleMenuEl = menu;
+      };
+
+      bubble.addEventListener("keydown", (ev) => {
+        if ((ev.key === "r" || ev.key === "R") && m.id) {
+          ev.preventDefault();
+          setReplyTarget(m);
+        } else if (ev.key === "Enter") {
+          ev.preventDefault();
+          openMenu(ev);
+        }
+      });
+
+      rowWrap.appendChild(bubble);
+
+      if (m.id) {
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "bubble-actions-btn";
+        actBtn.setAttribute("aria-label", "Reply or message actions");
+        actBtn.title = "Reply";
+        const svgNS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNS, "svg");
+        svg.setAttribute("width", "14");
+        svg.setAttribute("height", "14");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        const path = document.createElementNS(svgNS, "path");
+        path.setAttribute("d", "M9 17l-5-5 5-5M4 12h11a4 4 0 0 1 4 4v1");
+        svg.appendChild(path);
+        actBtn.appendChild(svg);
+        actBtn.addEventListener("click", openMenu);
+        rowWrap.appendChild(actBtn);
+      }
+
+      group.appendChild(rowWrap);
       messagesArea.appendChild(group);
     }
 
-    messagesArea.scrollTop = messagesArea.scrollHeight;
+    const convKey = `${activeChat.kind}:${activeChat.id.toLowerCase()}`;
+    const activeTypers = typingByChat.get(convKey);
+    if (activeTypers && activeTypers.size > 0) {
+      const names = Array.from(activeTypers.keys()).map((u) => displayNames.get(u) || u);
+      const tBubble = document.createElement("div");
+      tBubble.className = "typing-bubble";
+      tBubble.textContent = names.length === 1
+        ? `${names[0]} is typing...`
+        : `${names.slice(0, 2).join(", ")} ${names.length > 2 ? `and ${names.length - 2} more ` : ""}typing...`;
+      messagesArea.appendChild(tBubble);
+    }
+
+    if (dividerEl) {
+      dividerEl.scrollIntoView({ block: "center" });
+    } else {
+      messagesArea.scrollTop = messagesArea.scrollHeight;
+    }
     scrollBottomBtn.hidden = true;
   }
 
   function pushMessageToChat(kind, id, entry) {
     const stick = isNearBottom();
     const chat = ensureChat(kind, id);
+    if (entry.client_msg_id) {
+      const idx = chat.messages.findIndex((m) => m.client_msg_id && m.client_msg_id === entry.client_msg_id);
+      if (idx !== -1) {
+        const existing = chat.messages[idx];
+        existing.id = entry.id || existing.id;
+        existing.ts = entry.ts || existing.ts;
+        existing.reply_to = entry.reply_to || existing.reply_to;
+        if (existing.status === "sending" || existing.status === "failed") {
+          existing.status = entry.status || "sent";
+        }
+        chat.lastTs = existing.ts;
+        chat.lastMine = existing.sender === myNick;
+        chat.lastStatus = existing.status;
+        renderListPane();
+        if (activeChat && activeChat.kind === kind && activeChat.id.toLowerCase() === id.toLowerCase()) {
+          renderActiveMessages();
+        }
+        return;
+      }
+    }
+
     chat.messages.push(entry);
     if (entry.text) {
       chat.preview = entry.sender && entry.kind === "msg"
@@ -795,15 +1149,20 @@
         : entry.text;
     }
     chat.lastTs = entry.ts || Date.now() / 1000;
+    chat.lastMine = entry.sender === myNick && entry.kind === "msg";
+    chat.lastStatus = entry.status || "sent";
 
-    const isViewing = activeChat && activeChat.kind === kind && activeChat.id.toLowerCase() === id.toLowerCase();
+    const isViewing = activeChat && activeChat.kind === kind && activeChat.id.toLowerCase() === id.toLowerCase() && !document.hidden;
     if (!isViewing && entry.kind === "msg" && entry.sender !== myNick) {
+      if (chat.unread === 0 && entry.id) chat.firstUnreadId = entry.id;
       chat.unread += 1;
     }
     renderListPane();
-    if (isViewing) {
+    updateDocumentTitle();
+    if (activeChat && activeChat.kind === kind && activeChat.id.toLowerCase() === id.toLowerCase()) {
       renderActiveMessages();
       if (!stick) scrollBottomBtn.hidden = false;
+      sendReadIfVisible();
     }
   }
 
@@ -867,13 +1226,31 @@
     sendBtn.disabled = msgInput.value.trim().length === 0;
   }
 
+  function sendTypingSignal(state) {
+    if (!mySendTyping || !activeChat || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const pkt = activeChat.kind === "dm"
+      ? { type: "typing", to: activeChat.id, state }
+      : { type: "typing", room: activeChat.id, state };
+    const raw = JSON.stringify(pkt);
+    ws.send(raw);
+    recordRawFrame("TX", raw);
+  }
+
   msgInput.addEventListener("input", () => {
     autoGrowComposer();
     renderCmdPopup();
     const now = Date.now();
-    if (activeChat && ws && ws.readyState === WebSocket.OPEN && !msgInput.value.startsWith("/") && now - lastTypingSent > 1500) {
-      lastTypingSent = now;
-      ws.send(JSON.stringify(activeChat.kind === "dm" ? { type: "typing", to: activeChat.id } : { type: "typing", room: activeChat.id }));
+    if (activeChat && ws && ws.readyState === WebSocket.OPEN && !msgInput.value.startsWith("/") && msgInput.value.trim()) {
+      if (now - lastTypingSent > 2000) {
+        lastTypingSent = now;
+        sendTypingSignal("start");
+      }
+      if (typingStopTimer) clearTimeout(typingStopTimer);
+      typingStopTimer = setTimeout(() => {
+        typingStopTimer = null;
+        lastTypingSent = 0;
+        sendTypingSignal("stop");
+      }, 4000);
     }
   });
 
@@ -894,13 +1271,39 @@
   composerForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = msgInput.value.trim();
-    if (!text || !ws || ws.readyState !== WebSocket.OPEN || !activeChat) return;
-    const payload = activeChat.kind === "dm"
-      ? { type: "chat", to: activeChat.id, text }
-      : { type: "chat", room: activeChat.id, text };
-    const raw = JSON.stringify(payload);
-    ws.send(raw);
-    recordRawFrame("TX", raw);
+    if (!text || !activeChat) return;
+    const isCommand = text.startsWith("/");
+    const clientMsgId = isCommand ? null : `c_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const curReply = replyTarget ? { ...replyTarget } : null;
+
+    if (!isCommand) {
+      pushMessageToChat(activeChat.kind, activeChat.id, {
+        kind: "msg",
+        sender: myNick,
+        transport: "WS",
+        text,
+        ts: Date.now() / 1000,
+        client_msg_id: clientMsgId,
+        reply_to: curReply,
+        status: (ws && ws.readyState === WebSocket.OPEN) ? "sending" : "failed",
+      });
+    }
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const payload = activeChat.kind === "dm"
+        ? { type: "chat", to: activeChat.id, text }
+        : { type: "chat", room: activeChat.id, text };
+      if (clientMsgId) payload.client_msg_id = clientMsgId;
+      if (curReply && curReply.id) payload.reply_to = curReply.id;
+      const raw = JSON.stringify(payload);
+      ws.send(raw);
+      recordRawFrame("TX", raw);
+    }
+
+    if (typingStopTimer) { clearTimeout(typingStopTimer); typingStopTimer = null; }
+    lastTypingSent = 0;
+    if (!isCommand) sendTypingSignal("stop");
+    clearReplyTarget();
     msgInput.value = "";
     cmdPopup.hidden = true;
     autoGrowComposer();
@@ -1424,6 +1827,8 @@
     settingsDisplay.value = myDisplayName || myNick;
     settingsFindMode.value = myFindMode || "anyone_with_username";
     settingsTheme.value = themeMode;
+    settingsReadReceipts.checked = mySendReadReceipts;
+    settingsTyping.checked = mySendTyping;
     settingsAdminLink.hidden = !isAdmin;
     blockedList.textContent = "";
     try {
@@ -1467,10 +1872,15 @@
       body: JSON.stringify({
         display_name: settingsDisplay.value.trim(),
         find_mode: settingsFindMode.value,
+        send_read_receipts: settingsReadReceipts.checked,
+        send_typing: settingsTyping.checked,
+        theme_pref: themeMode,
       }),
     });
     myDisplayName = updated.display_name;
     myFindMode = updated.find_mode;
+    mySendReadReceipts = updated.send_read_receipts !== false;
+    mySendTyping = updated.send_typing !== false;
     meDisplay.textContent = myDisplayName;
     styleAvatar(meAvatar, myDisplayName, false);
     closeDialog(settingsModal);
@@ -1512,6 +1922,7 @@
   }
 
   function recordRawFrame(dir, rawJson) {
+    if (protoPaused) return;
     recentRawFrames.push(`${dir} ${rawJson}`);
     if (recentRawFrames.length > 50) recentRawFrames.shift();
     protoList.textContent = "";
@@ -1669,29 +2080,106 @@
           activeChat = null;
           syncConversationVisibility();
         }
+      } else if (msg.type === "ack") {
+        if (msg.client_msg_id) {
+          for (const chat of chatStore.values()) {
+            const target = chat.messages.find((m) => m.client_msg_id === msg.client_msg_id);
+            if (target) {
+              target.id = msg.id || target.id;
+              if (target.status === "sending" || target.status === "failed") target.status = "sent";
+              chat.lastMine = true;
+              chat.lastStatus = target.status;
+            }
+          }
+          renderListPane();
+          if (activeChat) renderActiveMessages();
+        }
+      } else if (msg.type === "delivered") {
+        const mid = msg.message_id;
+        if (mid) {
+          for (const chat of chatStore.values()) {
+            const target = chat.messages.find((m) => m.id === mid);
+            if (target && target.status !== "read") {
+              target.status = "delivered";
+              chat.lastStatus = "delivered";
+            }
+          }
+          renderListPane();
+          if (activeChat) renderActiveMessages();
+        }
+      } else if (msg.type === "read") {
+        const ids = Array.isArray(msg.message_ids) ? msg.message_ids : (msg.message_id ? [msg.message_id] : []);
+        const isGroupEvent = Boolean(msg.room);
+        for (const chat of chatStore.values()) {
+          for (const m of chat.messages) {
+            if (m.sender === myNick && (ids.includes(m.id) || (msg.up_to && m.id && m.id <= msg.up_to && !isGroupEvent))) {
+              if (isGroupEvent) {
+                if (Array.isArray(msg.read_by)) m.read_by = msg.read_by;
+                if (msg.all_read) { m.status = "read"; chat.lastStatus = "read"; }
+              } else {
+                m.status = "read";
+                chat.lastStatus = "read";
+              }
+            }
+          }
+        }
+        renderListPane();
+        if (activeChat) renderActiveMessages();
       } else if (msg.type === "typing") {
-        if (msg.sender && msg.sender !== myNick) {
-          if (typingTimers.has(msg.sender)) clearTimeout(typingTimers.get(msg.sender));
-          typingTimers.set(msg.sender, setTimeout(() => { typingTimers.delete(msg.sender); updateConversationSubtitle(); }, 2500));
-          updateConversationSubtitle();
+        const who = msg.user || msg.sender || msg.from;
+        if (who && who !== myNick) {
+          const convKey = msg.room ? `room:${msg.room.toLowerCase()}` : `dm:${who.toLowerCase()}`;
+          if (!typingByChat.has(convKey)) typingByChat.set(convKey, new Map());
+          const map = typingByChat.get(convKey);
+          if (map.has(who)) { clearTimeout(map.get(who)); map.delete(who); }
+          if (msg.state !== "stop") {
+            if (msg.display_name) displayNames.set(who, msg.display_name);
+            const tid = setTimeout(() => {
+              map.delete(who);
+              renderListPane();
+              if (activeChat && `${activeChat.kind}:${activeChat.id.toLowerCase()}` === convKey) {
+                updateConversationSubtitle();
+                renderActiveMessages();
+              }
+            }, 5200);
+            map.set(who, tid);
+            const now = Date.now();
+            if (now - lastSrTypingAt > 5000) {
+              lastSrTypingAt = now;
+              typingSrStatus.textContent = `${msg.display_name || who} is typing`;
+            }
+          }
+          renderListPane();
+          if (activeChat && `${activeChat.kind}:${activeChat.id.toLowerCase()}` === convKey) {
+            updateConversationSubtitle();
+            renderActiveMessages();
+          }
         }
       } else if (msg.type === "chat") {
         pushMessageToChat("room", msg.room || "", {
+          id: msg.id,
           kind: "msg",
           sender: msg.sender || "unknown",
           transport: msg.kind || "WS",
           text: msg.text || "",
           ts: msg.ts || Date.now() / 1000,
+          reply_to: msg.reply_to || null,
+          client_msg_id: msg.client_msg_id || null,
+          status: msg.sender === myNick ? "sent" : undefined,
         });
       } else if (msg.type === "pm") {
         const peer = msg.sender === myNick ? msg.to : msg.sender;
         if (peer) {
           pushMessageToChat("dm", peer, {
+            id: msg.id,
             kind: "msg",
             sender: msg.sender || "unknown",
             transport: msg.kind || "WS",
             text: msg.text || "",
             ts: msg.ts || Date.now() / 1000,
+            reply_to: msg.reply_to || null,
+            client_msg_id: msg.client_msg_id || null,
+            status: msg.sender === myNick ? "sent" : undefined,
           });
         }
       } else if (msg.type === "announce") {
@@ -1724,6 +2212,13 @@
     myNick = user.username;
     myDisplayName = user.display_name || user.username;
     myFindMode = user.find_mode || "anyone_with_username";
+    mySendReadReceipts = user.send_read_receipts !== false;
+    mySendTyping = user.send_typing !== false;
+    if (user.theme_pref === "light" || user.theme_pref === "dark" || user.theme_pref === "system") {
+      themeMode = user.theme_pref;
+      try { localStorage.setItem("netchat_theme", themeMode); } catch {}
+      applyTheme();
+    }
     isAdmin = user.role === "admin";
     displayNames.set(myNick, myDisplayName);
     connectWebSocket(false);
@@ -1848,7 +2343,47 @@
   document.getElementById("link-explore").addEventListener("click", openExploreDialog);
 
   chatSearchInput.addEventListener("input", renderListPane);
-  mobileBackBtn.addEventListener("click", () => appShell.classList.remove("mobile-chat-open"));
+  replyBarClose.addEventListener("click", clearReplyTarget);
+  protoPauseBtn.addEventListener("click", () => {
+    protoPaused = !protoPaused;
+    protoPauseBtn.textContent = protoPaused ? "Resume" : "Pause";
+  });
+  mobileBackBtn.addEventListener("click", () => {
+    appShell.classList.remove("mobile-chat-open");
+    activeChat = null;
+    syncConversationVisibility();
+    renderListPane();
+    if (window.location.hash.startsWith("#/chat/")) {
+      try { history.pushState(null, "", "#/chats"); } catch {}
+    }
+  });
+  window.addEventListener("popstate", () => {
+    const h = window.location.hash;
+    if (!h || h === "#/chats") {
+      appShell.classList.remove("mobile-chat-open");
+      activeChat = null;
+      syncConversationVisibility();
+      renderListPane();
+    } else if (h === "#/contacts") {
+      setRailMode("contacts");
+    } else if (h === "#/network") {
+      openNetworkDrawer();
+    } else if (h === "#/settings") {
+      openSettingsDialog();
+    } else if (h.startsWith("#/chat/")) {
+      const parts = h.slice("#/chat/".length).split("/");
+      if (parts.length >= 2) selectChat(parts[0], decodeURIComponent(parts.slice(1).join("/")), true);
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    updateDocumentTitle();
+    if (!document.hidden) sendReadIfVisible();
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", () => {
+      appShell.style.height = `${window.visualViewport.height}px`;
+    });
+  }
   convInfoBtn.addEventListener("click", openInfoDialog);
   networkBtn.addEventListener("click", openNetworkDrawer);
   drawerCloseBtn.addEventListener("click", closeNetworkDrawer);
@@ -1896,6 +2431,7 @@
   document.addEventListener("click", () => {
     plusMenu.hidden = true;
     plusBtn.setAttribute("aria-expanded", "false");
+    closeBubbleMenu();
   });
 
   window.addEventListener("offline", () => {

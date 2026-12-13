@@ -975,10 +975,199 @@ input, select, textarea {
   text-decoration: underline;
 }
 
+.bubble-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  align-self: flex-end;
+}
+
 .bubble-time {
   font-size: 11px;
   color: var(--muted);
-  align-self: flex-end;
+}
+
+.tick-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.tick-icon.read {
+  color: var(--accent);
+}
+
+.send-failed-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--danger);
+  min-height: 24px;
+  padding: 0 4px;
+}
+
+.bubble-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: relative;
+}
+
+.bubble-group.out .bubble-row-wrap {
+  flex-direction: row-reverse;
+}
+
+.bubble-actions-btn {
+  opacity: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: opacity 120ms ease;
+  flex-shrink: 0;
+}
+
+.bubble-row-wrap:hover .bubble-actions-btn,
+.bubble-row-wrap:focus-within .bubble-actions-btn,
+.bubble-actions-btn:focus-visible {
+  opacity: 1;
+}
+
+.bubble-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  min-width: 150px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--dialog-shadow);
+  padding: 4px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+}
+
+.bubble-group.in .bubble-menu {
+  right: auto;
+  left: 0;
+}
+
+.reply-quote {
+  background: rgba(15, 118, 110, 0.12);
+  border-radius: 8px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .reply-quote {
+  background: rgba(20, 184, 166, 0.16);
+}
+
+.reply-quote-sender {
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.reply-quote-snippet {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bubble.highlight-msg {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.reply-bar-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reply-bar-sender {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reply-bar-snippet {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.unread-divider {
+  align-self: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 999px;
+  margin: 10px 0 4px;
+}
+
+.typing-bubble {
+  align-self: flex-start;
+  background: var(--bubble-in);
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  border-top-left-radius: 4px;
+  margin-top: 8px;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.rail-label {
+  display: none;
 }
 
 .scroll-bottom-pill {
@@ -1374,8 +1563,38 @@ input, select, textarea {
     justify-content: space-around;
     border-right: none;
     border-top: 1px solid var(--border);
-    padding: 0 8px env(safe-area-inset-bottom);
-    height: 56px;
+    padding: 4px 8px env(safe-area-inset-bottom);
+    height: calc(56px + env(safe-area-inset-bottom));
+  }
+
+  .app-shell.mobile-chat-open .icon-rail {
+    display: none;
+  }
+
+  .rail-btn {
+    width: auto;
+    min-width: 64px;
+    height: 44px;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 8px;
+  }
+
+  .rail-label {
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  .chat-row .avatar {
+    width: 52px;
+    height: 52px;
+  }
+
+  .send-btn {
+    width: 46px;
+    height: 46px;
   }
 
   .rail-spacer {
@@ -1413,7 +1632,7 @@ input, select, textarea {
   }
 
   .bubble-group {
-    max-width: 70%;
+    max-width: 78%;
   }
 
   .modal-backdrop {
