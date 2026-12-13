@@ -14,11 +14,14 @@ from app.main import app
 @pytest.fixture(autouse=True)
 def isolated_db(tmp_path, monkeypatch):
     test_db = tmp_path / "test_auth.db"
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setattr(db, "DB_PATH", test_db)
+    db.reset_db(database_url="", db_path=None)
     db.init_db()
     with auth._failed_lock:
         auth._failed_attempts.clear()
     yield test_db
+    db.reset_db(database_url="", db_path=None)
 
 
 def test_register_login_and_scrypt_hash_storage(isolated_db):

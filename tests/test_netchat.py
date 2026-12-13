@@ -45,7 +45,9 @@ def test_protocol_parse_invalid_raises():
 
 
 def test_crc32_verification_and_drop(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "crc.db")
+    db.reset_db(database_url="", db_path=None)
     db.init_db()
     u1 = db.create_user("AliceCRC", "Alice", "h")
     u2 = db.create_user("BobCRC", "Bob", "h")

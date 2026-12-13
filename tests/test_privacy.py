@@ -14,13 +14,16 @@ from app.main import app
 @pytest.fixture(autouse=True)
 def isolated_db(tmp_path, monkeypatch):
     test_db = tmp_path / "test_privacy.db"
+    monkeypatch.setenv("DATABASE_URL", "")
     monkeypatch.setattr(db, "DB_PATH", test_db)
+    db.reset_db(database_url="", db_path=None)
     db.init_db()
     with auth._failed_lock:
         auth._failed_attempts.clear()
     with auth._action_lock:
         auth._action_history.clear()
     yield test_db
+    db.reset_db(database_url="", db_path=None)
 
 
 def _reg(client: TestClient, username: str, password: str = "password123") -> None:

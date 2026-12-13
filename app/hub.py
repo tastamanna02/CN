@@ -233,14 +233,22 @@ class ChatHub:
         for target_name in recipients:
             self.send_to(target_name, payload)
 
-    def send_to_room_members(self, room_id: int, room_name: str, text: str, **fields: Any) -> None:
-        """Deliver a group message ONLY to current members of room_id."""
+    def send_to_room_members(
+        self,
+        room_id: int,
+        room_name: str,
+        text: str,
+        sender_conn: Connection | None = None,
+        **fields: Any,
+    ) -> list[Connection]:
+        """Deliver a group message ONLY to current members of room_id; return recipients."""
         members = {m["username"].lower() for m in db.get_room_members(room_id)}
         with self._lock:
             targets = [c for c in self.connections.values() if c.nickname.lower() in members]
 
         sent_count = 0
         last_len = 0
+        delivered_to: list[Connection] = []
         for conn in targets:
             payload = self._build_chat_for_recipient(conn, "chat", text, room=room_name, room_id=room_id, **fields)
             last_len = len(payload)
@@ -249,10 +257,13 @@ class ChatHub:
                 with self._lock:
                     conn.bytes_out += last_len
                 sent_count += 1
+                if sender_conn is None or conn.user_id != sender_conn.user_id:
+                    delivered_to.append(conn)
             except Exception:
                 pass
         if sent_count > 0:
             netstats.record("send", f"{last_len} bytes to {sent_count} members (#{room_name})")
+        return delivered_to
 
     def broadcast_users(self, room: str) -> None:
         """No-op in privacy-first mode (global user lists are never broadcast)."""
@@ -393,7 +404,14 @@ class ChatHub:
         if sent_count > 0:
             netstats.record("send", f"{last_len} bytes to {sent_count} clients (#{room})")
 
-    def send_private_message(self, conn: Connection, recipient: str, text: str) -> None:
+    def send_private_message(
+        self,
+        conn: Connection,
+        recipient: str,
+        text: str,
+        reply_to_id: int | None = None,
+        client_msg_id: str | None = None,
+    ) -> None:
         """Deliver a one-to-one private message ONLY between accepted, unblocked contacts."""
         target_name = recipient.strip()
         if not target_name or not text.strip():
@@ -412,8 +430,29 @@ class ChatHub:
             conn.send(protocol.build("error", text=err, message=err))
             return
 
+        dm_key = db.dm_room_key(conn.nickname, target_user["username"])
+        quote = None
+        if reply_to_id is not None:
+            quote = db.build_reply_quote(reply_to_id, dm_key)
+            if quote is None:
+                err = "Cannot reply to that message."
+                conn.send(protocol.build("error", text=err, message=err))
+                return
+
         ts = time.time()
-        db.save_message(db.dm_room_key(conn.nickname, target_user["username"]), conn.nickname, text, ts)
+        rec = db.save_message(
+            dm_key,
+            conn.nickname,
+            text,
+            ts,
+            reply_to_id=quote["id"] if quote else None,
+            client_msg_id=client_msg_id,
+        )
+        msg_id = rec["id"]
+        if client_msg_id:
+            conn.send(protocol.build("ack", client_msg_id=client_msg_id, id=msg_id, status="sent"))
+        if rec.get("duplicate"):
+            return
 
         with self._lock:
             target = next(
@@ -424,17 +463,44 @@ class ChatHub:
         if target is not None:
             try:
                 payload_target = self._build_chat_for_recipient(
-                    target, "pm", text, sender=conn.nickname, kind=conn.kind, to=target_user["username"], ts=ts
+                    target,
+                    "pm",
+                    text,
+                    id=msg_id,
+                    reply_to=quote,
+                    client_msg_id=client_msg_id,
+                    sender=conn.nickname,
+                    kind=conn.kind,
+                    to=target_user["username"],
+                    ts=ts,
                 )
                 target.send(payload_target)
                 with self._lock:
                     target.bytes_out += len(payload_target)
+                if db.mark_message_delivered(msg_id, target_user["id"], ts):
+                    conn.send(
+                        protocol.build(
+                            "delivered",
+                            message_id=msg_id,
+                            user=target_user["username"],
+                            to=target_user["username"],
+                        )
+                    )
             except Exception:
                 pass
 
         if target is None or target.conn_id != conn.conn_id:
             payload_sender = self._build_chat_for_recipient(
-                conn, "pm", text, sender=conn.nickname, kind=conn.kind, to=target_user["username"], ts=ts
+                conn,
+                "pm",
+                text,
+                id=msg_id,
+                reply_to=quote,
+                client_msg_id=client_msg_id,
+                sender=conn.nickname,
+                kind=conn.kind,
+                to=target_user["username"],
+                ts=ts,
             )
             conn.send(payload_sender)
             with self._lock:
@@ -729,9 +795,18 @@ class ChatHub:
             if text.startswith("/"):
                 self._handle_command(conn, text, room_name=str(msg.get("room", "")).strip())
                 return
+            reply_to_raw = msg.get("reply_to")
+            reply_to_id = int(reply_to_raw) if isinstance(reply_to_raw, int) or (isinstance(reply_to_raw, str) and reply_to_raw.isdigit()) else None
+            client_msg_id = str(msg.get("client_msg_id", "")).strip() or None
             target_user = msg.get("to")
             if isinstance(target_user, str) and target_user.strip():
-                self.send_private_message(conn, target_user.strip(), text)
+                self.send_private_message(
+                    conn,
+                    target_user.strip(),
+                    text,
+                    reply_to_id=reply_to_id,
+                    client_msg_id=client_msg_id,
+                )
             else:
                 target_room_name = str(msg.get("room", "")).strip() or conn.room
                 room = db.get_room_by_name(target_room_name) if target_room_name else None
@@ -739,20 +814,107 @@ class ChatHub:
                     err = "You are not a member of that group."
                     conn.send(protocol.build("error", text=err, message=err))
                     return
+                quote = None
+                if reply_to_id is not None:
+                    quote = db.build_reply_quote(reply_to_id, room["name"])
+                    if quote is None:
+                        err = "Cannot reply to that message."
+                        conn.send(protocol.build("error", text=err, message=err))
+                        return
                 ts = time.time()
-                db.save_message(room["name"], conn.nickname, text, ts)
-                self.send_to_room_members(
+                rec = db.save_message(
+                    room["name"],
+                    conn.nickname,
+                    text,
+                    ts,
+                    reply_to_id=quote["id"] if quote else None,
+                    client_msg_id=client_msg_id,
+                )
+                msg_id = rec["id"]
+                if client_msg_id:
+                    conn.send(protocol.build("ack", client_msg_id=client_msg_id, id=msg_id, status="sent"))
+                if rec.get("duplicate"):
+                    return
+                delivered_conns = self.send_to_room_members(
                     room["id"],
                     room["name"],
                     text,
+                    sender_conn=conn,
+                    id=msg_id,
+                    reply_to=quote,
+                    client_msg_id=client_msg_id,
                     sender=conn.nickname,
                     kind=conn.kind,
                     ts=ts,
                 )
+                for dc in delivered_conns:
+                    if db.mark_message_delivered(msg_id, dc.user_id, ts):
+                        conn.send(
+                            protocol.build(
+                                "delivered",
+                                message_id=msg_id,
+                                user=dc.nickname,
+                                room=room["name"],
+                            )
+                        )
         elif msg_type == "pm":
             target_user = str(msg.get("to", "")).strip()
             text = str(msg.get("text", "")).strip()
-            self.send_private_message(conn, target_user, text)
+            reply_to_raw = msg.get("reply_to")
+            reply_to_id = int(reply_to_raw) if isinstance(reply_to_raw, int) or (isinstance(reply_to_raw, str) and reply_to_raw.isdigit()) else None
+            client_msg_id = str(msg.get("client_msg_id", "")).strip() or None
+            self.send_private_message(conn, target_user, text, reply_to_id=reply_to_id, client_msg_id=client_msg_id)
+        elif msg_type == "read":
+            sender_u = db.get_user_by_id(conn.user_id)
+            if not sender_u or not sender_u.get("send_read_receipts", True):
+                return
+            try:
+                up_to = int(msg.get("up_to_message_id", 0) or 0)
+            except (TypeError, ValueError):
+                return
+            if up_to <= 0:
+                return
+            to_user = msg.get("to")
+            if isinstance(to_user, str) and to_user.strip():
+                tuser = db.get_user_by_username(to_user.strip())
+                if tuser and db.are_contacts(conn.user_id, tuser["id"]) and not db.is_blocked_either(conn.user_id, tuser["id"]):
+                    dm_key = db.dm_room_key(conn.nickname, tuser["username"])
+                    marked = db.mark_messages_read_up_to(dm_key, conn.user_id, conn.nickname, up_to)
+                    if marked and tuser.get("send_read_receipts", True):
+                        self.send_to(
+                            tuser["username"],
+                            protocol.build(
+                                "read",
+                                message_ids=[m[0] for m in marked],
+                                up_to=up_to,
+                                user=conn.nickname,
+                                to=conn.nickname,
+                            ),
+                        )
+            else:
+                rname = str(msg.get("room", "")).strip()
+                room = db.get_room_by_name(rname) if rname else None
+                if room and db.get_room_member_role(room["id"], conn.user_id) is not None:
+                    marked = db.mark_messages_read_up_to(room["name"], conn.user_id, conn.nickname, up_to)
+                    for mid, orig_sender in marked:
+                        orig_u = db.get_user_by_username(orig_sender)
+                        if orig_u and not orig_u.get("send_read_receipts", True):
+                            continue
+                        rec_status = db.get_message_receipt_status(mid, orig_sender, is_group=True, room_id=room["id"])
+                        self.send_to(
+                            orig_sender,
+                            protocol.build(
+                                "read",
+                                message_id=mid,
+                                message_ids=[mid],
+                                up_to=mid,
+                                user=conn.nickname,
+                                display_name=conn.display_name,
+                                room=room["name"],
+                                all_read=(rec_status["status"] == "read"),
+                                read_by=rec_status["read_by"],
+                            ),
+                        )
         elif msg_type == "cmd":
             cmd_name = str(msg.get("cmd", "")).strip()
             target = str(msg.get("target", "")).strip()
