@@ -21,7 +21,7 @@ def test_migrations_idempotent_and_schema_versions(fresh_sqlite):
     db.init_db()
     db.init_db()
     versions = [r[0] for r in db.database.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
 
 
 def test_unique_violation_and_persistence_across_restart(fresh_sqlite):

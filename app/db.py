@@ -1,5 +1,6 @@
 """Dual-backend persistence layer supporting SQLite (local default) and PostgreSQL (DATABASE_URL)."""
 
+import json as _json
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -611,6 +612,253 @@ def _migration_v3_postgres(tx: _Tx) -> None:
         tx.execute(stmt)
 
 
+def _migration_v4_sqlite(tx: _Tx) -> None:
+    u_cols = {r[1] for r in tx.fetchall("PRAGMA table_info(users)")}
+    if "status" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    if "suspended_until" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN suspended_until REAL")
+    if "last_login_at" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN last_login_at REAL")
+    if "last_login_ip" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN last_login_ip TEXT")
+    if "failed_logins" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0")
+    if "created_ip_hash" not in u_cols:
+        tx.execute("ALTER TABLE users ADD COLUMN created_ip_hash TEXT")
+
+    statements = [
+        """
+        CREATE TABLE IF NOT EXISTS reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            target_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            target_room_id INTEGER REFERENCES rooms (id) ON DELETE SET NULL,
+            kind TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            snapshot_text TEXT,
+            snapshot_sender TEXT,
+            snapshot_at REAL,
+            status TEXT NOT NULL DEFAULT 'open',
+            handled_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            handled_at REAL,
+            resolution TEXT,
+            created_at REAL NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS admin_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor_id INTEGER,
+            actor_name TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id TEXT NOT NULL DEFAULT '',
+            target_name TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '{}',
+            ip_hash TEXT NOT NULL DEFAULT '',
+            prev_hash TEXT NOT NULL,
+            row_hash TEXT NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_admin_audit_no_update
+        BEFORE UPDATE ON admin_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'admin_audit is append-only');
+        END
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS trg_admin_audit_no_delete
+        BEFORE DELETE ON admin_audit
+        BEGIN
+            SELECT RAISE(ABORT, 'admin_audit is append-only');
+        END
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS system_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_by INTEGER,
+            updated_at REAL NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS announcements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            text TEXT NOT NULL,
+            level TEXT NOT NULL DEFAULT 'info',
+            starts_at REAL NOT NULL,
+            ends_at REAL,
+            created_at REAL NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS ip_blocks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ip_or_cidr TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            created_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            expires_at REAL,
+            created_at REAL NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username_key TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            success INTEGER NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_login_attempts_user_ts ON login_attempts (username_key, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS password_resets (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            expires_at REAL NOT NULL,
+            used_at REAL,
+            created_by INTEGER REFERENCES users (id) ON DELETE SET NULL
+        )
+        """,
+    ]
+    for stmt in statements:
+        tx.execute(stmt)
+    _seed_default_system_settings(tx)
+
+
+def _migration_v4_postgres(tx: _Tx) -> None:
+    statements = [
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_until DOUBLE PRECISION",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at DOUBLE PRECISION",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_ip TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS failed_logins INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_ip_hash TEXT",
+        """
+        CREATE TABLE IF NOT EXISTS reports (
+            id SERIAL PRIMARY KEY,
+            reporter_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            target_user_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            target_room_id INTEGER REFERENCES rooms (id) ON DELETE SET NULL,
+            kind TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            snapshot_text TEXT,
+            snapshot_sender TEXT,
+            snapshot_at DOUBLE PRECISION,
+            status TEXT NOT NULL DEFAULT 'open',
+            handled_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            handled_at DOUBLE PRECISION,
+            resolution TEXT,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS admin_audit (
+            id SERIAL PRIMARY KEY,
+            actor_id INTEGER,
+            actor_name TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            target_id TEXT NOT NULL DEFAULT '',
+            target_name TEXT NOT NULL DEFAULT '',
+            details TEXT NOT NULL DEFAULT '{}',
+            ip_hash TEXT NOT NULL DEFAULT '',
+            prev_hash TEXT NOT NULL,
+            row_hash TEXT NOT NULL,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
+        CREATE OR REPLACE FUNCTION forbid_admin_audit_mutation() RETURNS trigger AS $$
+        BEGIN
+            RAISE EXCEPTION 'admin_audit is append-only';
+        END;
+        $$ LANGUAGE plpgsql
+        """,
+        "DROP TRIGGER IF EXISTS trg_admin_audit_no_update ON admin_audit",
+        """
+        CREATE TRIGGER trg_admin_audit_no_update
+        BEFORE UPDATE OR DELETE ON admin_audit
+        FOR EACH ROW EXECUTE FUNCTION forbid_admin_audit_mutation()
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS system_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_by INTEGER,
+            updated_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS announcements (
+            id SERIAL PRIMARY KEY,
+            author_id INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            text TEXT NOT NULL,
+            level TEXT NOT NULL DEFAULT 'info',
+            starts_at DOUBLE PRECISION NOT NULL,
+            ends_at DOUBLE PRECISION,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS ip_blocks (
+            id SERIAL PRIMARY KEY,
+            ip_or_cidr TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            created_by INTEGER REFERENCES users (id) ON DELETE SET NULL,
+            expires_at DOUBLE PRECISION,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            id SERIAL PRIMARY KEY,
+            username_key TEXT NOT NULL,
+            ip_hash TEXT NOT NULL,
+            success INTEGER NOT NULL,
+            created_at DOUBLE PRECISION NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_login_attempts_user_ts ON login_attempts (username_key, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS password_resets (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            expires_at DOUBLE PRECISION NOT NULL,
+            used_at DOUBLE PRECISION,
+            created_by INTEGER REFERENCES users (id) ON DELETE SET NULL
+        )
+        """,
+    ]
+    for stmt in statements:
+        tx.execute(stmt)
+    _seed_default_system_settings(tx)
+
+
+def _seed_default_system_settings(tx: _Tx) -> None:
+    now = time.time()
+    defaults = {
+        "registration_open": True,
+        "max_file_mb": 5,
+        "rate_limit_per_sec": 5,
+        "invite_default_hours": 24,
+        "invite_max_uses": 20,
+        "maintenance_mode": False,
+        "maintenance_message": "",
+    }
+    for k, v in defaults.items():
+        tx.execute(
+            "INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (%s, %s, NULL, %s) ON CONFLICT DO NOTHING",
+            (k, _json.dumps(v), now),
+        )
+
+
 MIGRATIONS = [
     (1, "core tables and indexes", _migration_v1_sqlite, _migration_v1_postgres),
     (
@@ -620,6 +868,7 @@ MIGRATIONS = [
         _migration_v2_postgres,
     ),
     (3, "replies, receipts, and ux settings", _migration_v3_sqlite, _migration_v3_postgres),
+    (4, "admin panel, audit log, reports, security, and settings", _migration_v4_sqlite, _migration_v4_postgres),
 ]
 
 
@@ -954,7 +1203,7 @@ def get_user_by_username(username: str) -> dict | None:
     row = database.fetchone(
         """
         SELECT id, username, display_name, password_hash, role, find_mode, created_at,
-               send_read_receipts, send_typing, theme_pref
+               send_read_receipts, send_typing, theme_pref, status, suspended_until, last_login_at, failed_logins
         FROM users
         WHERE username_key = %s
         LIMIT 1
@@ -974,6 +1223,10 @@ def get_user_by_username(username: str) -> dict | None:
         "send_read_receipts": bool(row[7]),
         "send_typing": bool(row[8]),
         "theme_pref": row[9] or "system",
+        "status": row[10] or "active",
+        "suspended_until": row[11],
+        "last_login_at": row[12],
+        "failed_logins": row[13] or 0,
     }
 
 
@@ -982,7 +1235,7 @@ def get_user_by_id(user_id: int) -> dict | None:
     row = database.fetchone(
         """
         SELECT id, username, display_name, role, find_mode,
-               send_read_receipts, send_typing, theme_pref
+               send_read_receipts, send_typing, theme_pref, status, suspended_until, last_login_at, failed_logins
         FROM users WHERE id = %s LIMIT 1
         """,
         (user_id,),
@@ -998,6 +1251,10 @@ def get_user_by_id(user_id: int) -> dict | None:
         "send_read_receipts": bool(row[5]),
         "send_typing": bool(row[6]),
         "theme_pref": row[7] or "system",
+        "status": row[8] or "active",
+        "suspended_until": row[9],
+        "last_login_at": row[10],
+        "failed_logins": row[11] or 0,
     }
 
 
@@ -1071,7 +1328,7 @@ def get_session_user(token_hash: str) -> dict | None:
         row = tx.fetchone(
             """
             SELECT u.id, u.username, u.display_name, u.role, u.find_mode, s.expires_at,
-                   u.send_read_receipts, u.send_typing, u.theme_pref
+                   u.send_read_receipts, u.send_typing, u.theme_pref, u.status, u.suspended_until
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s
@@ -1093,6 +1350,8 @@ def get_session_user(token_hash: str) -> dict | None:
         "send_read_receipts": bool(row[6]),
         "send_typing": bool(row[7]),
         "theme_pref": row[8] or "system",
+        "status": row[9] or "active",
+        "suspended_until": row[10],
     }
 
 
