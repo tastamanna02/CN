@@ -224,6 +224,20 @@ def _set_session_cookie(request: Request, response: Response, token: str) -> Non
     )
 
 
+@app.get("/api/username-available")
+async def api_username_available(u: str = "", request: Request = None) -> dict:
+    """Public live username availability check, rate-limited to 20/min per IP."""
+    client_ip = request.client.host if (request and request.client) else "unknown"
+    try:
+        auth.check_ip_rate_limit(client_ip, "username_avail", limit=20, window_sec=60.0)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    available, reason = auth.check_username_available(u)
+    if available:
+        return {"available": True}
+    return {"available": False, "reason": reason}
+
+
 @app.post("/api/register")
 async def api_register(body: RegisterBody, request: Request) -> JSONResponse:
     """Create a new user account, issue a session cookie, and return user info."""

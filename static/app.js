@@ -21,6 +21,7 @@
 
   const registerForm = document.getElementById("register-form");
   const regUsername = document.getElementById("reg-username");
+  const regUsernameStatus = document.getElementById("reg-username-status");
   const regDisplay = document.getElementById("reg-display");
   const regPassword = document.getElementById("reg-password");
   const regTogglePw = document.getElementById("reg-toggle-pw");
@@ -1760,6 +1761,41 @@
       loginBtn.disabled = false;
       loginBtn.textContent = "Log in";
     }
+  });
+
+  let regAvailTimer = null;
+  regUsername.addEventListener("input", () => {
+    if (regAvailTimer) { clearTimeout(regAvailTimer); regAvailTimer = null; }
+    const raw = regUsername.value;
+    if (!raw.trim()) {
+      regUsernameStatus.hidden = true;
+      regUsernameStatus.textContent = "";
+      return;
+    }
+    regUsernameStatus.hidden = false;
+    regUsernameStatus.style.color = "var(--muted)";
+    regUsernameStatus.textContent = "Checking...";
+    regAvailTimer = setTimeout(async () => {
+      try {
+        const resp = await fetch(`/api/username-available?u=${encodeURIComponent(raw)}`);
+        if (regUsername.value !== raw) return;
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          regUsernameStatus.style.color = "var(--danger)";
+          regUsernameStatus.textContent = data.detail || "Unable to check availability.";
+          return;
+        }
+        if (data.available) {
+          regUsernameStatus.style.color = "var(--online)";
+          regUsernameStatus.textContent = "Available";
+        } else {
+          regUsernameStatus.style.color = "var(--danger)";
+          regUsernameStatus.textContent = data.reason || "Not available";
+        }
+      } catch {
+        if (regUsername.value === raw) regUsernameStatus.hidden = true;
+      }
+    }, 400);
   });
 
   registerForm.addEventListener("submit", async (e) => {
