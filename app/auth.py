@@ -178,7 +178,7 @@ def register_account(
     dname = validate_display_name(display_name, typed_username)
     pwd = validate_password(password)
 
-    role = "admin" if config.ADMIN_USERNAME and ukey == config.ADMIN_USERNAME else "user"
+    role = "owner" if config.ADMIN_USERNAME and ukey == config.ADMIN_USERNAME else "user"
     pw_hash = hash_password(pwd)
     user = db.create_user(typed_username, dname, pw_hash, role=role, username_key=ukey)
     if user is None:
