@@ -36,9 +36,22 @@ def _format_message(msg: dict) -> str:
     text = msg.get("text", "")
 
     if msg_type == "chat":
-        return f"[{room}] {sender}: {text}"
+        mid = f"#{msg.get('id')} " if msg.get("id") else ""
+        q = msg.get("reply_to")
+        q_str = f"(reply to #{q.get('id')} {q.get('sender')}: {q.get('snippet', '')[:40]}) " if isinstance(q, dict) else ""
+        return f"[{room}] {mid}{sender}: {q_str}{text}"
     if msg_type == "pm":
-        return f"[PM] {sender} -> {msg.get('to', '')}: {text}"
+        mid = f"#{msg.get('id')} " if msg.get("id") else ""
+        q = msg.get("reply_to")
+        q_str = f"(reply to #{q.get('id')} {q.get('sender')}: {q.get('snippet', '')[:40]}) " if isinstance(q, dict) else ""
+        return f"[PM] {mid}{sender} -> {msg.get('to', '')}: {q_str}{text}"
+    if msg_type == "typing":
+        if msg.get("state") == "stop":
+            return ""
+        who = msg.get("display_name") or msg.get("user") or sender
+        return f"* {who} is typing..."
+    if msg_type in ("ack", "delivered", "read"):
+        return ""
     if msg_type == "announce":
         return f"[ANNOUNCE #{room}] {sender}: {text}"
     if msg_type == "file":
@@ -223,7 +236,9 @@ def receive(
                     _stop_client(client, stop_event, ready_event)
                     return
                 elif mtype == "error":
-                    print(_format_message(msg))
+                    formatted = _format_message(msg)
+                    if formatted:
+                        print(formatted)
                     if not ready_event.is_set():
                         _stop_client(client, stop_event, ready_event)
                         return
@@ -237,7 +252,9 @@ def receive(
                             state.aes_key = aes_key
                             state.encryption_enabled = True
                         client.sendall(protocol.build("key", enc_key=enc_key))
-                    print(_format_message(msg))
+                    formatted = _format_message(msg)
+                    if formatted:
+                        print(formatted)
                     contacts = [c["username"] for c in msg.get("contacts", [])]
                     rooms = [f"#{r['name']}" for r in msg.get("rooms", [])]
                     print(f"* Contacts: {', '.join(contacts) if contacts else 'none'} | Groups: {', '.join(rooms) if rooms else 'none'}")
@@ -260,7 +277,9 @@ def receive(
                             )
                         except Exception:
                             msg["text"] = "<decryption error>"
-                    print(_format_message(msg))
+                    formatted = _format_message(msg)
+                    if formatted:
+                        print(formatted)
         except OSError:
             if not stop_event.is_set():
                 print("\n[ERROR] Connection to server lost.")
@@ -282,6 +301,13 @@ def write(
             if stop_event.is_set():
                 break
             if not text.strip():
+                continue
+            if text.strip().lower().startswith("/reply "):
+                parts = text.strip().split(maxsplit=2)
+                if len(parts) < 3 or not parts[1].isdigit():
+                    print("Usage: /reply <message_id> <text>")
+                    continue
+                client.sendall(protocol.build("chat", text=parts[2], reply_to=int(parts[1])))
                 continue
             if text.strip().lower().startswith("/sendfile "):
                 _send_file_stop_and_wait(client, state, text.strip()[10:])

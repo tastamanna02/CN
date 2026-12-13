@@ -43,6 +43,8 @@ class ChatHub:
         # Lock protects all reads/writes to self.connections across threads.
         self._lock = threading.Lock()
         self.connections: dict[str, Connection] = {}
+        self._typing_last: dict[tuple[int, str], float] = {}
+        self._typing_timers: dict[tuple[int, str], threading.Timer] = {}
 
     def nickname_taken(self, name: str) -> bool:
         """Return True if a connected client already uses the given nickname."""
@@ -969,19 +971,7 @@ class ChatHub:
         elif msg_type == "ping":
             conn.send(protocol.build("pong"))
         elif msg_type == "typing":
-            to_user = msg.get("to")
-            if isinstance(to_user, str) and to_user.strip():
-                tuser = db.get_user_by_username(to_user.strip())
-                if tuser and db.are_contacts(conn.user_id, tuser["id"]) and not db.is_blocked_either(conn.user_id, tuser["id"]):
-                    self.send_to(tuser["username"], protocol.build("typing", sender=conn.nickname, to=tuser["username"]))
-            else:
-                rname = str(msg.get("room", "")).strip()
-                room = db.get_room_by_name(rname) if rname else None
-                if room and db.get_room_member_role(room["id"], conn.user_id) is not None:
-                    pkt = protocol.build("typing", sender=conn.nickname, room=room["name"])
-                    for m in db.get_room_members(room["id"]):
-                        if m["id"] != conn.user_id:
-                            self.send_to(m["username"], pkt)
+            self._handle_typing(conn, msg)
         elif msg_type == "pong":
             now = time.time()
             with self._lock:
@@ -990,6 +980,80 @@ class ChatHub:
                     conn.latency_ms = round((now - conn.last_ping_sent) * 1000.0, 1)
         else:
             conn.send(protocol.build("error", message=f"Unsupported message type: {msg_type}"))
+
+    def _handle_typing(self, conn: Connection, msg: dict[str, Any]) -> None:
+        """Throttle typing events (3s), enforce privacy toggles, and auto-expire after 5s."""
+        sender_u = db.get_user_by_id(conn.user_id)
+        if not sender_u or not sender_u.get("send_typing", True):
+            return
+        state = "stop" if str(msg.get("state", "start")).lower() == "stop" else "start"
+        to_user = msg.get("to")
+        if isinstance(to_user, str) and to_user.strip():
+            tuser = db.get_user_by_username(to_user.strip())
+            if not tuser or not db.are_contacts(conn.user_id, tuser["id"]) or db.is_blocked_either(conn.user_id, tuser["id"]):
+                return
+            if not tuser.get("send_typing", True):
+                return
+            conv_key = f"dm:{tuser['username'].lower()}"
+            targets = [tuser["username"]]
+            pkt_fields = {
+                "from": conn.nickname,
+                "sender": conn.nickname,
+                "user": conn.nickname,
+                "display_name": conn.display_name,
+                "to": tuser["username"],
+                "state": state,
+            }
+        else:
+            rname = str(msg.get("room", "")).strip()
+            room = db.get_room_by_name(rname) if rname else None
+            if not room or db.get_room_member_role(room["id"], conn.user_id) is None:
+                return
+            conv_key = f"room:{room['id']}"
+            targets = []
+            for m in db.get_room_members(room["id"]):
+                if m["id"] != conn.user_id:
+                    mu = db.get_user_by_id(m["id"])
+                    if mu and mu.get("send_typing", True):
+                        targets.append(m["username"])
+            pkt_fields = {
+                "room": room["name"],
+                "user": conn.nickname,
+                "sender": conn.nickname,
+                "display_name": conn.display_name,
+                "state": state,
+            }
+
+        key = (conn.user_id, conv_key)
+        now = time.monotonic()
+        with self._lock:
+            old_timer = self._typing_timers.pop(key, None)
+            if old_timer is not None:
+                old_timer.cancel()
+            if state == "start":
+                if now - self._typing_last.get(key, 0.0) < 3.0:
+                    return
+                self._typing_last[key] = now
+                stop_fields = dict(pkt_fields, state="stop")
+
+                def _auto_stop() -> None:
+                    with self._lock:
+                        self._typing_timers.pop(key, None)
+                        self._typing_last.pop(key, None)
+                    stop_pkt = protocol.build("typing", **stop_fields)
+                    for t in targets:
+                        self.send_to(t, stop_pkt)
+
+                timer = threading.Timer(5.0, _auto_stop)
+                timer.daemon = True
+                self._typing_timers[key] = timer
+                timer.start()
+            else:
+                self._typing_last.pop(key, None)
+
+        pkt = protocol.build("typing", **pkt_fields)
+        for t in targets:
+            self.send_to(t, pkt)
 
     def stats_snapshot(self) -> dict[str, Any]:
         """Return live hub connection metrics for the admin dashboard."""
