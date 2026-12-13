@@ -2,7 +2,8 @@
 
 import sys
 
-from app import db
+from app import auth, db
+from app.auth import AuthError
 
 
 def main() -> int:
@@ -10,7 +11,11 @@ def main() -> int:
         print("Usage: python -m app.make_admin <username>")
         return 1
 
-    username = sys.argv[1].strip()
+    try:
+        username = auth.normalize_username(sys.argv[1])
+    except AuthError as exc:
+        print(exc.message)
+        return 1
     db.init_db()
     if db.set_user_role(username, "admin"):
         print(f"User '{username}' is now an admin.")

@@ -7,11 +7,29 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from collections import deque
 
 from app import config, db
 
-USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+USERNAME_RE = re.compile(r"^[a-z0-9_]{3,20}$", re.ASCII)
+RESERVED_USERNAMES = frozenset(
+    {
+        "admin",
+        "administrator",
+        "root",
+        "system",
+        "support",
+        "netchat",
+        "moderator",
+        "null",
+        "undefined",
+        "me",
+        "you",
+        "everyone",
+        "all",
+    }
+)
 SESSION_COOKIE_NAME = "netchat_session"
 SESSION_TTL_SECONDS = 7 * 24 * 60 * 60  # 7 days
 
@@ -77,15 +95,28 @@ def issue_session(user_id: int) -> str:
     return token
 
 
-def validate_username(username: str) -> str:
-    """Validate username: 3-20 chars, letters, digits, underscore only."""
-    cleaned = username.strip()
+def normalize_username(raw: str) -> str:
+    """Canonicalize username: strip, NFKC normalize, casefold, ASCII [a-z0-9_]{3,20}."""
+    if not isinstance(raw, str):
+        raise AuthError(
+            "Username must be 3 to 20 letters, numbers or underscore.",
+            status_code=400,
+        )
+    cleaned = unicodedata.normalize("NFKC", raw.strip()).casefold()
     if not USERNAME_RE.match(cleaned):
         raise AuthError(
-            "Username must be 3 to 20 characters (letters, digits, underscore only).",
+            "Username must be 3 to 20 letters, numbers or underscore.",
             status_code=400,
         )
     return cleaned
+
+
+def validate_username(username: str) -> str:
+    """Validate and canonicalize a new username, rejecting reserved names."""
+    canonical = normalize_username(username)
+    if canonical in RESERVED_USERNAMES:
+        raise AuthError("That username is not available.", status_code=400)
+    return canonical
 
 
 def validate_display_name(display_name: str | None, fallback_username: str) -> str:
@@ -142,12 +173,14 @@ def register_account(
 ) -> dict:
     """Create a new user account; returns user dict or raises AuthError."""
     uname = validate_username(username)
+    if db.is_banned(uname):
+        raise AuthError("That username is not available.", status_code=400)
     dname = validate_display_name(display_name, uname)
     pwd = validate_password(password)
 
-    role = "admin" if config.ADMIN_USERNAME and uname.lower() == config.ADMIN_USERNAME else "user"
+    role = "admin" if config.ADMIN_USERNAME and uname == config.ADMIN_USERNAME else "user"
     pw_hash = hash_password(pwd)
-    user = db.create_user(uname, dname, pw_hash, role=role)
+    user = db.create_user(uname, dname, pw_hash, role=role, username_key=uname)
     if user is None:
         raise AuthError("That username is taken", status_code=409)
     return user
@@ -155,7 +188,14 @@ def register_account(
 
 def login_account(username: str, password: str, client_ip: str = "local") -> dict:
     """Authenticate a user by username and password; enforces bans and rate limit."""
-    uname = username.strip()
+    try:
+        uname = normalize_username(username)
+    except AuthError:
+        fallback = (username or "").strip().lower() if isinstance(username, str) else ""
+        _check_login_rate_limit(client_ip, fallback)
+        _record_failed_login(client_ip, fallback)
+        raise AuthError("Wrong username or password", status_code=401)
+
     _check_login_rate_limit(client_ip, uname)
 
     user = db.get_user_by_username(uname)
@@ -163,7 +203,7 @@ def login_account(username: str, password: str, client_ip: str = "local") -> dic
         _record_failed_login(client_ip, uname)
         raise AuthError("Wrong username or password", status_code=401)
 
-    if db.is_banned(user["username"]):
+    if db.is_banned(uname):
         raise AuthError("This account is banned", status_code=403)
 
     _clear_failed_logins(client_ip, uname)
@@ -173,6 +213,19 @@ def login_account(username: str, password: str, client_ip: str = "local") -> dic
         "display_name": user["display_name"],
         "role": user["role"],
     }
+
+
+def check_username_available(raw: str) -> tuple[bool, str | None]:
+    """Return (available, reason) for live registration availability checks."""
+    try:
+        canonical = validate_username(raw)
+    except AuthError as exc:
+        return False, exc.message
+    if db.is_banned(canonical):
+        return False, "That username is not available."
+    if db.get_user_by_username(canonical) is not None:
+        return False, "That username is taken"
+    return True, None
 
 
 def get_user_from_token(token: str | None) -> dict | None:
@@ -197,5 +250,23 @@ def check_user_action_rate(user_id: int, bucket: str) -> None:
         while q and now - q[0] > _ACTION_WINDOW_SEC:
             q.popleft()
         if len(q) >= _MAX_ACTIONS_PER_MIN:
+            raise AuthError("Too many requests. Please wait a minute.", status_code=429)
+        q.append(now)
+
+
+_ip_action_history: dict[tuple[str, str], deque[float]] = {}
+
+
+def check_ip_rate_limit(
+    ip: str, bucket: str, limit: int = 20, window_sec: float = 60.0
+) -> None:
+    """Enforce a per-IP rate limit (e.g. 20/min for username availability checks)."""
+    key = (ip, bucket)
+    now = time.monotonic()
+    with _action_lock:
+        q = _ip_action_history.setdefault(key, deque())
+        while q and now - q[0] > window_sec:
+            q.popleft()
+        if len(q) >= limit:
             raise AuthError("Too many requests. Please wait a minute.", status_code=429)
         q.append(now)
