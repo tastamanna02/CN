@@ -119,3 +119,33 @@
    **উত্তর:** TCP-তে কোনো মেসেজ বাউন্ডারি নেই, তাই পরপর দুটি JSON একসাথে জোড়া লেগে `JSONDecodeError` হতো অথবা বড় মেসেজ ভেঙে অর্ধেক আসত।
 5. **প্রশ্ন:** *স্প্যামিং করলে সার্ভার ক্র্যাশ করবে না?*
    **উত্তর:** না—প্রতি কানেকশনে Token Bucket (৫ মেসেজ/সেকেন্ড) এবং `MAX_MESSAGE_LEN=500` আছে, তবে `ping` ও অ্যাডমিন কমান্ডগুলো QoS প্রায়োরিটির কারণে ব্লক হয় না।
+
+---
+
+## অংশ ৬: কোন নেটওয়ার্কিং কনসেপ্ট কোন ফোল্ডার, ফাইল ও লাইনে আছে (Code Map)
+
+ম্যাম যদি বলেন **"কোড দেখাও তো এটা কোথায় লিখেছো?"**, তখন সরাসরি নিচের ফাইল ও লাইন নম্বর ওপেন করবেন:
+
+| নেটওয়ার্কিং কনসেপ্ট | ফোল্ডার ও ফাইল | লাইন নম্বর | কী কাজ করছে (কেন ইউজ করা হয়েছে) |
+|---|---|---|---|
+| **Raw TCP Socket (`socket`, `bind`, `listen`)** | `app/tcp_server.py` | **L184–L205** (`create_server_socket`) | IPv4 (`AF_INET`) TCP (`SOCK_STREAM`) সকেট তৈরি করে `0.0.0.0:55555`-এ `bind` ও `listen(backlog)` করে। |
+| **TCP `accept()` + Thread-per-Client** | `app/tcp_server.py` | **L80–L170** (`receive`) | ক্লায়েন্টের TCP 3-way handshake অ্যাকসেপ্ট করে, IP ব্লক চেক করে, এবং প্রতিটি ক্লায়েন্টের জন্য আলাদা `threading.Thread` চালু করে। |
+| **TCP `recv()` + Disconnect Cleanup** | `app/tcp_server.py` | **L25–L57** (`handle`) | ১০২৪ বাইট করে ডেটা পড়ে `LineReader`-এ দেয়; ক্লায়েন্ট ডিসকানেক্ট/ক্র্যাশ করলে `finally`-তে `close()` করে। |
+| **TCP Terminal Client (`recv`/`send`)** | `clients/tcp_client.py` | **L191–L270** (`receive`) | টার্মিনাল ক্লায়েন্টের রিসিভ লুপ, কী এক্সচেঞ্জ, এনক্রিপ্টেড মেসেজ ডিক্রিপ্ট ও ডিসপ্লে করে। |
+| **WebSocket + Asyncio/Thread Bridge** | `app/main.py` | **L72–L155** (`_make_ws_sender`, `websocket_endpoint`) | ব্রাউজার `/ws` হ্যান্ডেল করে ও `asyncio.run_coroutine_threadsafe` দিয়ে TCP থ্রেডের মেসেজ ব্রাউজারে পাঠায়। |
+| **TCP Byte-Stream Framing (`\n` + `LineReader`)** | `app/protocol.py` | **L35–L60** (`LineReader`) | TCP বাইট স্ট্রিম থেকে `\n` দিয়ে আলাদা JSON মেসেজ ফ্রেম বের করে, যাতে মেসেজ জোড়া বা ভেঙে না যায়। |
+| **CRC32 Error Detection** | `app/protocol.py` | **L12–L23** (`compute_crc32`, `verify_crc32`) | প্রতিটি চ্যাট মেসেজের UTF-8 বাইটে ৩২-বিট CRC চেকসাম তৈরি ও যাচাই করে। |
+| **1-to-1 Unicast (Private DM)** | `app/hub.py` | **L409–L490** (`send_private_message`) | শুধু accepted ও unblocked দুই কন্টাক্টের মধ্যে প্রাইভেট মেসেজ ডেলিভারি করে। |
+| **Many-to-Many Multicast (Groups)** | `app/hub.py` | **L238–L260** (`send_to_room_members`) | শুধু `room_members` টেবিলের বর্তমান মেম্বারদের কাছেই গ্রুপ মেসেজ পাঠায়। |
+| **One-to-Many Broadcast (Announcements)** | `app/hub.py` | **L142–L155** (`broadcast_all`) | সিস্টেম অ্যানাউন্সমেন্ট সব কানেক্টেড ক্লায়েন্টের কাছে একসাথে পাঠায়। |
+| **Typing Throttle (3s) & Auto-Expire (5s)** | `app/hub.py` | **L984–L1060** (`_handle_typing`) | টাইপিং ইভেন্ট ৩ সেকেন্ডে থ্রটল করে, প্রাইভেসি টগল চেক করে ও ৫ সেকেন্ড পর অটো-স্টপ পাঠায়। |
+| **Heartbeat (`ping`/`pong`, RTT, 20s Timeout)** | `app/hub.py` | **L1088–L1135** (`heartbeat_tick`) | ১০ সেকেন্ডে `ping` পাঠায়, RTT (ms) মাপে, এবং ২০ সেকেন্ড `pong` না এলে ghost সকেট ক্লোজ করে। |
+| **RSA-2048 OAEP + AES-256-GCM (Server)** | `app/crypto.py` | **L58–L107** (`decrypt_session_key`, `encrypt_aes_gcm`) | হ্যান্ডশেকের AES কী RSA-OAEP দিয়ে ডিক্রিপ্ট করে এবং প্রতিটি মেসেজ ফ্রেশ ১২-বাইট Nonce সহ AES-GCM-এ এনক্রিপ্ট করে। |
+| **RSA-OAEP + AES-GCM (Browser Web Crypto)** | `static/app.js` | **L1363–L1408** (`performKeyExchange`, `encryptChatText`) | ব্রাউজার থেকে Web Crypto API দিয়ে RSA-OAEP কী এক্সচেঞ্জ ও AES-256-GCM এনক্রিপশন করে। |
+| **Stop-and-Wait ARQ File Transfer (Server)** | `app/filetransfer.py` | **L51–L140** (`handle_start`, `handle_chunk`, `handle_end`) | ১০২৪-বাইট চাঙ্ক রিসিভ করে CRC32 যাচাই (`ACK`/`NACK`) করে ও শেষে SHA-256 মিলিয়ে ফাইল সেভ করে। |
+| **Stop-and-Wait + Corrupt Chunk (Browser)** | `static/app.js` | **L1457–L1525** (`sendFileStopAndWait`) | ফাইল চাঙ্ক করে পাঠায়, ২ সেকেন্ড ACK অপেক্ষা করে, এবং Corrupt chunk টগলে NACK/Retry দেখায়। |
+| **Token Bucket Rate Limit + QoS** | `app/ratelimit.py` | **L11–L55** (`TokenBucket`, `RateLimiter`) | প্রতি সেকেন্ডে ৫টি মেসেজে সীমাবদ্ধ রাখে; `ping` ও `admin` মেসেজ QoS প্রায়োরিটিতে ছাড় পায়। |
+| **Live Socket Lifecycle Event Bus** | `app/netstats.py` | **L23–L60** (`record`, `subscribe`) | `01`–`07` সকেট ইভেন্ট মেমোরিতে ধরে রাখে ও `/ws/events`-এ লাইভ স্ট্রিম করে। |
+| **OSI/TCP-IP Layers Inspector UI** | `static/app.js` | **L1409–L1445** (`renderLayersTab`) | কোনো মেসেজে ক্লিক করলে L7 (Application) → L4 (Transport) → L3 (IPv4) → L2 (Link) ডেটা দেখায়। |
+| **Immutable Hash-Chained Audit Log** | `app/audit.py` | **L21–L105, L196–L230** (`_canonical_row_hash`, `verify_audit_chain`) | প্রতিটি অ্যাডমিন অ্যাকশন SHA-256 দিয়ে চেইন করে ও ট্যাম্পারিং হলে ভেঙে যাওয়া লিংক ধরে ফেলে। |
+
