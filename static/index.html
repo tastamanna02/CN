@@ -192,12 +192,15 @@
             </button>
           </div>
 
-          <button id="network-btn" type="button" class="network-pill-btn" aria-label="Open Network drawer">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="enc-status-pill" class="mono-badge" title="RSA-2048 OAEP + AES-256-GCM status" hidden>AES-GCM</span>
+            <button id="network-btn" type="button" class="network-pill-btn" aria-label="Open Network drawer">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
             </svg>
-            <span>Network</span>
-          </button>
+              <span>Network</span>
+            </button>
+          </div>
         </header>
 
         <!-- Empty State (A) -->
@@ -259,9 +262,20 @@
               </svg>
             </button>
           </div>
+          <div id="upload-progress-bar" class="upload-bar" hidden>
+            <div class="upload-bar-top">
+              <span id="upload-bar-label" class="upload-bar-label">Uploading...</span>
+              <label class="toggle-row" style="font-size:12px; gap:6px;">
+                <input id="corrupt-chunk-toggle" type="checkbox" />
+                <span>Corrupt chunk (debug)</span>
+              </label>
+            </div>
+            <div class="upload-track"><div id="upload-fill" class="upload-fill"></div></div>
+          </div>
           <div id="cmd-popup" class="cmd-popup" role="listbox" aria-label="Commands" hidden></div>
           <form id="composer-form" class="composer-form">
-            <button id="attach-btn" type="button" class="icon-btn" hidden aria-label="Attach file">
+            <input id="file-input" type="file" hidden />
+            <button id="attach-btn" type="button" class="icon-btn" aria-label="Attach file" title="Send file (stop-and-wait)">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -318,7 +332,9 @@
       <div id="proto-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     </div>
     <div id="panel-layers" class="drawer-body" role="tabpanel" hidden>
-      <p class="muted">Coming in a later step.</p>
+      <div id="layers-content" style="display:flex; flex-direction:column; gap:10px;">
+        <p class="muted">Click any message bubble in a chat to inspect its OSI/TCP-IP layers.</p>
+      </div>
     </div>
   </aside>
 
@@ -496,7 +512,11 @@
             <input id="settings-typing" type="checkbox" checked />
             <span>Typing indicator</span>
           </label>
-          <span class="field-hint">If you turn these off, you won't see them from others either.</span>
+          <label class="toggle-row">
+            <input id="settings-encryption" type="checkbox" checked />
+            <span>Encrypt messages (RSA-OAEP + AES-256-GCM)</span>
+          </label>
+          <span class="field-hint">If you turn receipts/typing off, you won't see them from others either.</span>
         </div>
         <button type="submit" class="btn-primary">Save</button>
       </form>
